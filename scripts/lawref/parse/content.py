@@ -2,7 +2,7 @@
 import logging
 import re
 
-from lawref.dates import DATE_RE
+from lawref.dates import DATE_RE, SPACED_DATE_RE, iso_of
 from lawref.document import INFO_END
 from lawref.text import INDENT_RE, NUMBER_RE, PREFACE_RE, clean, norm
 
@@ -12,6 +12,47 @@ HEADING_PREFIX = re.compile(rf"^(序言|第{NUMBER_RE}+(?:分编|编|章|节)|[A
 DOC_NUMBER = re.compile(r"^(?:法释|高检发释字|法发|高检发)〔\d{4}〕\d+号$")
 ARTICLE_PREFIX = re.compile(
     rf"^(第{NUMBER_RE}{{1,6}}[条章节篇](?:之{NUMBER_RE}{{1,2}})*)\s*")
+# 决定类：标题以「决定」结尾（修改/废止/公布……的决定）
+DECISION_TITLE = re.compile(r"决定$")
+# 决定正文里不应出现「第X条」（被修改法规的全文不贴进决定）
+ARTICLE_ANY = re.compile(rf"第{NUMBER_RE}{{1,6}}条")
+# 公布日优先级：令第N号公布 前的日期 > 「发布」前的日期 > 题注第一个非审议通过日期
+_ORDER_NUMBER_PUBLISH = re.compile(r"令第?[0-9一二三四五六七八九十百千]+号[^。；\n]{0,12}?公布")
+_APPROVED_TAIL = re.compile(r"^\s*(?:审议)?通过")
+
+
+def _last_date_before(clause: str, pos: int) -> str | None:
+    dates = [m for m in re.finditer(SPACED_DATE_RE, clause) if m.end() <= pos]
+    return iso_of(dates[-1]) if dates else None
+
+
+def caption_publish_date(text: str) -> str | None:
+    """从题注/头部文本按优先级取公布日。
+
+    1)「…令第N号公布」之前最后一个日期；2)「发布」之前最后一个日期；
+    3) 题注第一个不是「审议通过/通过」的日期。都没有时返回 None（需去官网核对，
+    不能拿审议通过日顶替）。
+    """
+    clauses = re.split(r"[。；\n]", text)
+    for clause in clauses:
+        if (m := _ORDER_NUMBER_PUBLISH.search(clause)) and (date := _last_date_before(clause, m.start())):
+            return date
+    for clause in clauses:
+        if (m := re.search("发布", clause)) and (date := _last_date_before(clause, m.start())):
+            return date
+    for dm in re.finditer(SPACED_DATE_RE, text):
+        tail = text[dm.end():dm.end() + 10]
+        if _APPROVED_TAIL.match(tail):
+            continue
+        return iso_of(dm)
+    return None
+
+
+def is_decision(title: str, lines: list[str]) -> bool:
+    """标题是「……决定」且正文没有「第X条」：修改/废止决定，条文是「一、二、三」。"""
+    if not DECISION_TITLE.search(norm(title)):
+        return False
+    return not any(ARTICLE_ANY.search(line) for line in lines)
 TOC_SCAN_LINES = 60
 ANNOUNCEMENT_SCAN_LINES = 40
 
@@ -217,7 +258,12 @@ def build(title: str, note: str, content: list[str]) -> list[str]:
     if not content:
         logger.warning(f"{title} has no content")
         return []
-    return [f"# {clean(title)}", *header, INFO_END, *assign_headings(content)]
+    body = assign_headings(content)
+    if is_decision(title, content):
+        # 决定没有「第X条」，正文必须放在 INFO END 之前（进 info 区），
+        # 否则 App 的 preamble 看不到、详情页正文为空。
+        return [f"# {clean(title)}", *header, *body, INFO_END]
+    return [f"# {clean(title)}", *header, INFO_END, *body]
 
 
 def render(lines: list[str]) -> str:

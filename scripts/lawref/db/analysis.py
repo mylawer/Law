@@ -50,7 +50,7 @@ def get_law_level_by_folder(folder: Path) -> str:
 
 # ---------- 生效日期 ----------
 
-_HEADER_EFFECTIVE = re.compile(rf"^{SPACED_DATE_RE}\s*起?施行$")
+_HEADER_EFFECTIVE = re.compile(rf"^{SPACED_DATE_RE}\s*起?(?:施行|实施|执行)$")
 _EFFECTIVE = re.compile(rf"自\s*{SPACED_DATE_RE}\s*起?施行|自(?:公布|发布)之日起施行")
 # 施行条款的主语：本法、本条例、本规定、本补充安排……
 _SUBJECT = re.compile(
@@ -80,7 +80,8 @@ def extract_valid_from(content: str, publish: str | None) -> str | None:
     if found:
         return found
 
-    for sentence in re.split(r"[。；\n]", body):
+    # 决定类正文在 INFO END 之前，所以头部句子也要参与施行日匹配
+    for sentence in re.split(r"[。；\n]", head + "\n" + body):
         m = _EFFECTIVE.search(sentence)
         if m and _SUBJECT.search(sentence[:m.start()]):
             found = _to_date(m, publish)
