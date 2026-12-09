@@ -62,6 +62,8 @@ _NAV_TITLES = {
     # 相关链接/面包屑里的机构名，不会是规章标题
     "国家标准化管理委员会",
 }
+# “统计规范性文件”“XX规范性文件”这类纯栏目名（短、不含办法/规定等文种）
+_NAV_LABEL_RE = re.compile(r"^[\u4e00-\u9fa5]{0,8}规范性文件$")
 # 解读、答记者问、征求意见稿等不是规章正文的文章类型
 _TITLE_NOISE_RE = re.compile(
     r"解读|答记者问|负责人就|一图读懂|图解|新闻发布会|在线访谈|"
@@ -135,6 +137,15 @@ def clean_title(text: str) -> str:
     return title
 
 
+def _anchor_title(anchor) -> str:
+    """列表常用 CSS 截断可见文本，完整标题放在 title 属性；取更长者。"""
+    text = anchor.get_text(" ", strip=True)
+    attr = (anchor.get("title") or "").strip()
+    if len(attr) > len(text):
+        return attr
+    return text
+
+
 def _abs_url(base: str, href: str) -> str:
     return urljoin(base, href)
 
@@ -172,6 +183,7 @@ def extract_items(html: str, base_url: str, dept: dict) -> list[LawItem]:
     folder = f"部门规章/{dept['folder']}"
     include = re.compile(dept.get("title_include") or r".")
     exclude = re.compile(dept.get("title_exclude") or r"(?!)")
+    title_prefix = re.compile(dept.get("title_prefix") or r"(?!)")
     item_sel = dept.get("item_selector")
     title_sel = dept.get("title_selector")
     date_sel = dept.get("date_selector")
@@ -182,8 +194,11 @@ def extract_items(html: str, base_url: str, dept: dict) -> list[LawItem]:
 
     def add(title: str, href: str, date_text: str) -> None:
         title = clean_title(title)
+        # 部门列表常见的“中华人民共和国财政部令第116号--”前缀清洗
+        title = title_prefix.sub("", title, count=1)
+        title = re.sub(r"^[\s\-—_:：]+", "", title).strip()
         bare = _TITLE_STRIP_RE.sub("", title)
-        if (len(title) < 6 or bare in _NAV_TITLES
+        if (len(title) < 6 or bare in _NAV_TITLES or _NAV_LABEL_RE.match(bare)
                 or _TITLE_NOISE_RE.search(title) or _ADMIN_ORDER_RE.search(title)
                 or not include.search(title) or exclude.search(title)):
             return
@@ -204,9 +219,9 @@ def extract_items(html: str, base_url: str, dept: dict) -> list[LawItem]:
                 continue
             if title_sel:
                 title_node = row.select_one(title_sel)
-                title = title_node.get_text(" ", strip=True) if title_node else anchor.get_text(" ", strip=True)
+                title = title_node.get_text(" ", strip=True) if title_node else _anchor_title(anchor)
             else:
-                title = anchor.get_text(" ", strip=True)
+                title = _anchor_title(anchor)
             if date_sel:
                 date_node = row.select_one(date_sel)
                 date_text = date_node.get_text(" ", strip=True) if date_node else row.get_text(" ", strip=True)
@@ -217,7 +232,7 @@ def extract_items(html: str, base_url: str, dept: dict) -> list[LawItem]:
 
     # 通用启发式：每个带文字的 <a>，日期在其所在行或相邻兄弟里
     for anchor in soup.find_all("a", href=True):
-        title = anchor.get_text(" ", strip=True)
+        title = _anchor_title(anchor)
         if len(title) < 6:
             continue
         add(title, anchor["href"], _date_context(anchor))

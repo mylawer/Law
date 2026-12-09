@@ -111,6 +111,44 @@ class ExtractTest(unittest.TestCase):
         items = dept_sites.extract_items(html, "https://example.gov.cn/", DEPT)
         self.assertEqual([i.title for i in items], ["某部门规章管理办法（部门令第131号）"])
 
+    def test_title_prefix_strip(self):
+        dept = {
+            **DEPT,
+            "title_prefix": r"^\s*[一-龥、\s]{2,30}?令第\s*\d+\s*号\s*[-—]+\s*",
+        }
+        html = """
+        <ul>
+          <li><a href="/a.html">中华人民共和国财政部令第116号--注册会计师行业严重失信主体名单管理办法</a><span>2024-11-27</span></li>
+          <li><a href="/b.html">中华人民共和国财政部 人力资源社会保障部令第117号 --全国社会保障基金境内投资管理办法</a><span>2026-12-07</span></li>
+        </ul>
+        """
+        items = dept_sites.extract_items(html, "https://example.gov.cn/", dept)
+        self.assertEqual(
+            [i.title for i in items],
+            ["注册会计师行业严重失信主体名单管理办法", "全国社会保障基金境内投资管理办法"],
+        )
+
+    def test_title_attribute_preferred(self):
+        # 可见文本被 CSS 截断时，使用更长的 title 属性
+        html = """
+        <ul>
+          <li><a href="/a.html" title="某专项管理办法（完整标题）">某专项管...</a><span>2026-01-02</span></li>
+        </ul>
+        """
+        items = dept_sites.extract_items(html, "https://example.gov.cn/", DEPT)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].title, "某专项管理办法（完整标题）")
+
+    def test_column_label_normative_files(self):
+        html = """
+        <ul>
+          <li><a href="/nav.html">统计规范性文件</a></li>
+          <li><a href="/real.html">某统计管理办法</a></li>
+        </ul>
+        """
+        items = dept_sites.extract_items(html, "https://example.gov.cn/", DEPT)
+        self.assertEqual([i.title for i in items], ["某统计管理办法"])
+
     def test_short_date_in_sibling_dd(self):
         # 审计署：标题 <dd> 与日期 <dd>[09-24]</dd> 相邻
         html = """
