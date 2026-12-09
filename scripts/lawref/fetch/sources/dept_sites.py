@@ -267,7 +267,7 @@ async def probe_department(dept: dict, max_pages: int = 1) -> list[ProbeResult]:
 
 
 async def iter_department(dept: dict, known: dict, limit: int, max_pages: int,
-                          result: "Result"):
+                          result: Result):
     """异步产出某部门待下载的 LawItem；列表页错误写进 result.failures。"""
     from lawref.fetch.pipeline import is_known
 
@@ -311,7 +311,7 @@ async def iter_department(dept: dict, known: dict, limit: int, max_pages: int,
 
 
 async def collect(config: dict, departments: list[dict] | None = None, limit: int = 0,
-                  pages: int | None = None, jobs: int = 4) -> "Result":
+                  pages: int | None = None, jobs: int = 4) -> Result:
     """逐部门抓取；每个部门独立 provider，失败不影响其他部门。"""
     from lawref.fetch.pipeline import Result, known_laws, run
 

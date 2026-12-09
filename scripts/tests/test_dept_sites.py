@@ -1,5 +1,4 @@
 import unittest
-from pathlib import Path
 
 from lawref.fetch.sources import dept_sites
 from lawref.paths import ROOT
