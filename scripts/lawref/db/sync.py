@@ -6,6 +6,7 @@ from pathlib import Path
 
 from lawref.db.analysis import (
     BASIS_TARGET_LEVELS,
+    body_similarity,
     content_flags,
     decision_listed_date,
     effective_date,
@@ -14,7 +15,9 @@ from lawref.db.analysis import (
     extract_decision_abolished_names,
     extract_decision_amended_names,
     extract_implemented_law_names,
+    extract_order_numbers,
     get_law_level_by_folder,
+    is_renamed_amendment,
 )
 from lawref.db.models import FOREVER, UNKNOWN_EXPIRY, Category, Law, LawFlag, Relationship
 from lawref.db.store import Database
@@ -193,10 +196,14 @@ def update_versions(db: Database) -> int:
     categories = {c.id: c for c in Category.select()}
     changed = set()
     groups = defaultdict(list)
-    for law in Law.select():
+    contents: dict[str, str] = {}
+    all_laws = list(Law.select())
+    for law in all_laws:
         groups[law.name].append(law)
         if path := db.resolve(law, categories):
-            valid_from = effective_date(path.read_text(encoding="utf-8"), law.publish)
+            text = path.read_text(encoding="utf-8")
+            contents[law.id] = text
+            valid_from = effective_date(text, law.publish)
             # 已有的值多数来自法规库的施行日期，修正版的施行日期往往不在正文里，所以保留。
             # 只补空值，以及更正「取了发布日期、正文却写明更晚施行」的旧结果。
             stale = bool(law.publish and law.valid_from == law.publish and valid_from and valid_from > law.publish)
@@ -236,9 +243,59 @@ def update_versions(db: Database) -> int:
                     changed.add(previous)
                     print(f"✅ {previous} 失效于 {last_valid}（{law.valid_from} 施行前一天）")
 
+    link_renamed_versions(all_laws, contents, changed)
+
     for law in changed:
         law.save()
     return len(changed)
+
+
+def link_renamed_versions(laws: list[Law], contents: dict[str, str], changed: set) -> None:
+    """改名型修正：同机关同令号、名称不同但正文高度重合的新旧版本，按同一部法的版本链衔接。
+
+    例如《建设项目环境影响评价文件分级审批规定》2026 年修正时更名为
+    《建设项目生态环境影响评价文件分级审批规定》，题注仍保留「环境保护部令第5号」。
+    名称不同导致 update_versions 的同名分组接不上，这里按令号+正文重合度补链。
+    """
+    by_order: dict[tuple, list[Law]] = defaultdict(list)
+    for law in laws:
+        text = contents.get(law.id)
+        if not text or not law.publish:
+            continue
+        for token in extract_order_numbers(text):
+            by_order[(law.level, law.category_id, token)].append(law)
+
+    for candidates in by_order.values():
+        if len({law.name for law in candidates}) < 2:
+            continue
+        candidates.sort(key=lambda x: x.publish)
+        for previous, current in itertools.pairwise(candidates):
+            if previous.name == current.name:
+                continue
+            similarity = body_similarity(contents.get(previous.id, ""),
+                                         contents.get(current.id, ""))
+            if not is_renamed_amendment(same_order_number=True,
+                                        different_name=previous.name != current.name,
+                                        similarity=similarity):
+                continue
+            Relationship.relate(current, previous, Relationship.SUPERSEDES, current.valid_from)
+            # 令号簇里的每个发布版本都属于同一条沿革链；多版本时 ver 取簇内版本数
+            chain_size = len(candidates)
+            for law in (previous, current):
+                if (law.ver or 1) < chain_size:
+                    law.ver = chain_size
+                    changed.add(law)
+            if not current.valid_from:
+                continue
+            last_valid = (date.fromisoformat(current.valid_from) - timedelta(days=1)).isoformat()
+            if previous.valid_from and last_valid < previous.valid_from:
+                print(f"⚠️ 改名链 {previous.name}({previous.publish}) 与 {current.publish} "
+                      f"施行日倒挂（{previous.valid_from} / {current.valid_from}），未改写 valid_to")
+                continue
+            if previous.valid_to != last_valid:
+                previous.valid_to = last_valid
+                changed.add(previous)
+                print(f"✅ {previous} 改名替代，失效于 {last_valid}（{current.valid_from} 施行前一天）")
 
 
 def update_dlc_category(db: Database):
@@ -352,14 +409,29 @@ def invalidate_laws(db: Database) -> int:
             listed = decision_listed_date(content, name) if "决定" in law.name else None
             if listed and last.publish and last.publish > listed:
                 continue
+            # 新版已通过版本链（含改名型修正）取代旧版：正文里的「同时废止」可能指向更早的
+            # 令号版本（如2009令5号文本保留的是废止2002令15号的条款），不能据此废止当前旧版。
+            if Relationship.select().where(
+                Relationship.source_id == law.id,
+                Relationship.target_id == last.id,
+                Relationship.type == Relationship.SUPERSEDES,
+            ).exists():
+                continue
             if last.id not in earliest or valid_from < earliest[last.id][0]:
                 earliest[last.id] = (valid_from, law, last)
     for valid_from, law, last in earliest.values():
         Relationship.relate(law, last, Relationship.ABOLISHES, valid_from)
-        if last.valid_to != valid_from:
-            last.valid_to = valid_from
+        if not valid_from:
+            continue
+        # valid_to 是最后有效日：废止决定施行日的前一天；关系 date 仍记施行日
+        last_valid = (date.fromisoformat(valid_from) - timedelta(days=1)).isoformat()
+        if last.valid_from and last_valid < last.valid_from:
+            print(f"⚠️ {last} 废止施行日 {valid_from} 早于其施行日，未改写 valid_to")
+            continue
+        if last.valid_to != last_valid:
+            last.valid_to = last_valid
             last.save()
-            print(f"✅ {last} 因《{law.name}》废止于 {valid_from}")
+            print(f"✅ {last} 因《{law.name}》废止，最后有效日 {last_valid}（{valid_from} 施行）")
             count += 1
     return count
 

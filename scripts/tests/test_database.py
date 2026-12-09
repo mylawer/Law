@@ -9,13 +9,16 @@ from unittest import mock
 
 from lawref.db import Category, Database, Law, LawFlag, Relationship, update
 from lawref.db.analysis import (
+    body_similarity,
     content_flags,
     decision_listed_date,
     effective_date,
     extract_abolished_law_names,
     extract_decision_abolished_names,
     extract_decision_amended_names,
+    extract_order_numbers,
     extract_valid_from,
+    is_renamed_amendment,
 )
 
 
@@ -173,6 +176,27 @@ class ContentFlagsTest(unittest.TestCase):
         self.assertEqual(content_flags(law_text("某规定", ["第一条 内容"], header=("## 说明",))), (False, True))
 
 
+class RenameAmendmentTest(unittest.TestCase):
+
+    def test_order_number_only_from_info_header(self):
+        content = ("# 甲规定\n\n2009年1月16日 环境保护部令第5号修订公布\n\n"
+                   "<!-- INFO END -->\n\n正文引用《乙办法》（国务院令第99号）。")
+        self.assertEqual(extract_order_numbers(content), ["环境保护部令第5号"])
+
+    def test_similarity_and_guard(self):
+        a = "第一条 这是用于比对的正文内容。" * 20
+        b = "第一条 这是用于比对的正文内容。" * 19 + "第二条 本次修改的内容。"
+        self.assertGreater(body_similarity(a, b), 0.8)
+        self.assertTrue(is_renamed_amendment(
+            same_order_number=True, different_name=True, similarity=0.9))
+        self.assertFalse(is_renamed_amendment(
+            same_order_number=True, different_name=False, similarity=0.9))
+        self.assertFalse(is_renamed_amendment(
+            same_order_number=False, different_name=True, similarity=0.9))
+        self.assertFalse(is_renamed_amendment(
+            same_order_number=True, different_name=True, similarity=0.5))
+
+
 class UpdateTest(unittest.TestCase):
 
     def setUp(self):
@@ -279,7 +303,8 @@ class UpdateTest(unittest.TestCase):
         Law.create(name="某案", level="案例", category_id=case.id)
         count, _ = self.update()
         self.assertEqual(count["invalidated"], 1)
-        self.assertEqual(self.law("婚姻法").valid_to, "2021-01-01")
+        # valid_to 是最后有效日：废止决定 2021-01-01 施行，旧法有效到前一天
+        self.assertEqual(self.law("婚姻法").valid_to, "2020-12-31")
         self.assertEqual(self.law("合同法").valid_to, "2099-12-31")
 
     def relations(self, type):
@@ -303,6 +328,32 @@ class UpdateTest(unittest.TestCase):
         })
         count, _ = self.update()  # 重新生成，不重复
         self.assertEqual((count["supersedes"], count["abolishes"]), (2, 1))
+
+    def test_renamed_amendment_chains_by_order_number(self):
+        # 同一部规章修正时改名（加“生态环境”），题注保留同一令号；
+        # 新文保留的“废止2002年旧版”条款不能把2009令5号旧版误判为废止。
+        articles = [f"第{i}条 这是第{i}条的正文内容，用于保证两版条文高度重合。"
+                    for i in range(1, 10)]
+        repeal = "第十条 本规定自2009年3月1日起施行。2002年11月1日原国家环境保护总局发布的《甲规定》（原国家环境保护总局令第15号）同时废止。"
+        old_header = ("2009年1月16日 环境保护部令第5号修订公布", "2009年3月1日 施行")
+        new_header = ("2009年1月16日 环境保护部令第5号修订公布",
+                      "2026年9月20日 《关于修改和废止部分规章的决定》修正")
+        self.write("部门规章/生态环境部/甲规定(2009-01-16).md",
+                   law_text("甲规定", [*articles, repeal], old_header))
+        self.write("部门规章/生态环境部/乙规定(2026-09-20).md",
+                   law_text("乙规定", [*articles, repeal], new_header))
+        self.update()
+        old = self.law("甲规定", "2009-01-16")
+        new = self.law("乙规定", "2026-09-20")
+        self.assertEqual(old.valid_to, "2026-09-19")
+        self.assertEqual(new.valid_from, "2026-09-20")
+        self.assertEqual((old.ver, new.ver), (2, 2))
+        self.assertTrue(old.flags & LawFlag.HISTORY)
+        self.assertTrue(new.flags & LawFlag.HISTORY)
+        self.assertEqual(self.relations(Relationship.SUPERSEDES), {
+            (("乙规定", "2026-09-20"), ("甲规定", "2009-01-16"), "2026-09-20"),
+        })
+        self.assertEqual(self.relations(Relationship.ABOLISHES), set())
 
     def test_implements(self):
         self.write("法律/甲法(2001-01-01).md", law_text("甲法", ["第一条 本法自2001年1月1日起施行。"]))
