@@ -1,0 +1,63 @@
+name: update-laws
+
+on:
+  schedule:
+    - cron: "10 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-laws
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: scripts/pyproject.toml
+
+      - name: 安装 laws 工具
+        run: make setup
+
+      - name: 抓取法律法规、行政法规、司法解释
+        continue-on-error: true
+        run: .venv/bin/laws download-all --jobs 4
+
+      - name: 抓取部门规章
+        continue-on-error: true
+        run: .venv/bin/laws download-gz --jobs 4
+
+      - name: 移入仓库
+        run: .venv/bin/laws organize --apply
+
+      - name: 重建数据库
+        run: .venv/bin/laws db update
+
+      - name: 格式检查
+        continue-on-error: true
+        run: .venv/bin/laws lint --fix
+
+      - name: 开 PR
+        uses: peter-evans/create-pull-request@v7
+        with:
+          commit-message: "data: 自动更新法规数据"
+          branch: auto/update-laws
+          delete-branch: true
+          title: "自动更新法规数据"
+          body: |
+            由 update-laws 定时任务生成。
+
+            新增的 .md 是工具自动移入的；日志里 organize 报出来的条目
+            需要人工对照官方原文确认后再手工放入。
