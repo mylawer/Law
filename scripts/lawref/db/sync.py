@@ -1,6 +1,7 @@
 """`laws db update`：让数据库与法规文件保持一致，每一步一个函数，update 在一个事务里依次执行。"""
 import itertools
 from collections import Counter, defaultdict
+from datetime import date, timedelta
 from pathlib import Path
 
 from lawref.db.analysis import (
@@ -17,7 +18,7 @@ from lawref.db.analysis import (
 )
 from lawref.db.models import FOREVER, UNKNOWN_EXPIRY, Category, Law, LawFlag, Relationship
 from lawref.db.store import Database
-from lawref.document import split_stem
+from lawref.document import split_filename, split_stem
 
 # 部门规章目录的顺序：国家规章库的部门列表（国务院机构序列），目录名按仓库里的写法
 DEPARTMENT_ORDER = [
@@ -58,7 +59,8 @@ def sync_files(db: Database) -> dict[str, int]:
     """新文件入库；文件移动后同步目录和层级；报告找不到文件的记录。"""
     categories = {c.id: c for c in Category.select()}
     laws = list(Law.select())
-    count = {"laws": len(laws), "created": 0, "moved": 0, "updated": 0, "missing": 0, "unindexed": 0}
+    count = {"laws": len(laws), "created": 0, "moved": 0, "updated": 0, "filenames": 0,
+             "renamed": 0, "missing": 0, "unindexed": 0}
 
     claimed: dict[Path, Law] = {}
     missing: list[Law] = []
@@ -75,8 +77,16 @@ def sync_files(db: Database) -> dict[str, int]:
         if split_stem(path.stem)[1] is None:
             continue
         level = get_law_level_by_folder(path.parent.relative_to(db.lookup_path))
+        changed = False
         if law.level != level:
             law.level = level
+            changed = True
+        # filename 显式写成 md 去扩展名的文件名；官网重发改了日期时，这里同步成新文件名
+        if law.filename != path.stem:
+            law.filename = path.stem
+            count["filenames"] += 1
+            changed = True
+        if changed:
             law.save()
             count["updated"] += 1
 
@@ -103,11 +113,32 @@ def sync_files(db: Database) -> dict[str, int]:
             count["moved"] += 1
             print(f"↪️ {law} 移到了 {folder}")
             continue
+        # 官网重发、文件名日期被纠正：同名同目录、旧记录找不到文件，且该目录下只有这一个
+        # 同名日期版本时，视为同一部法改名/改日期，沿用原 id，只更新 publish 与 filename。
+        same_name = [law for law in missing
+                     if law.name == name and law.category_id == category.id]
+        if len(same_name) == 1:
+            siblings = [f for f in path.parent.glob("*.md")
+                        if split_filename(f.name)[0] == name]
+            if len(siblings) == 1:
+                law = same_name[0]
+                missing.remove(law)
+                law.category_id = category.id
+                law.level = level
+                law.publish = publish
+                law.valid_from = effective_date(path.read_text(encoding="utf-8"), publish)
+                law.filename = path.stem
+                law.save()
+                claimed[path] = law
+                count["renamed"] += 1
+                print(f"✏️ {law} 日期/文件名纠正为 {rel.name}")
+                continue
         if any(law.name == name and law.publish == publish for law in claimed.values()):
             print(f"⚠️ 与已有记录同名同日期，没有入库：{rel}")
             count["unindexed"] += 1
             continue
-        claimed[path] = Law.create(name=name, publish=publish, category_id=category.id, level=level)
+        claimed[path] = Law.create(name=name, publish=publish, category_id=category.id,
+                                   level=level, filename=path.stem)
         count["created"] += 1
 
     for law in missing:
@@ -189,10 +220,21 @@ def update_versions(db: Database) -> int:
         laws.sort(key=lambda x: x.publish)
         for previous, law in itertools.pairwise(laws):
             Relationship.relate(law, previous, Relationship.SUPERSEDES, law.valid_from)
-            if law.valid_from and previous.valid_to != law.valid_from:
-                previous.valid_to = law.valid_from
-                changed.add(previous)
-                print(f"✅ {previous} 失效于 {law.valid_from}")
+            # 旧版有效到新版施行日的前一天；新版尚未施行也照此处理（公布到施行之间旧法仍有效）
+            if law.valid_from:
+                last_valid = (date.fromisoformat(law.valid_from) - timedelta(days=1)).isoformat()
+                # 新版施行日不晚于旧版施行日（常见于同一版本被按「审议通过日/网站发布日」
+                # 重复收录）：写前一天会得到早于旧版施行日的空区间。不自动改，保留原值并
+                # 告警，待人工确认公布日、合并重复文件后重跑。
+                if previous.valid_from and last_valid < previous.valid_from:
+                    print(f"⚠️ {previous.name}({previous.publish}) 与 {law.publish} "
+                          f"施行日相同或倒挂（{previous.valid_from} / {law.valid_from}），"
+                          f"疑似同一版本重复公布，未自动改写 valid_to，待人工确认")
+                    continue
+                if previous.valid_to != last_valid:
+                    previous.valid_to = last_valid
+                    changed.add(previous)
+                    print(f"✅ {previous} 失效于 {last_valid}（{law.valid_from} 施行前一天）")
 
     for law in changed:
         law.save()

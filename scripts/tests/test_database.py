@@ -1,8 +1,9 @@
 """`make test` 运行全部测试。"""
+import gc
 import io
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, suppress
 from pathlib import Path
 from unittest import mock
 
@@ -179,6 +180,12 @@ class UpdateTest(unittest.TestCase):
         self.root = Path(self.tmp.name)
 
     def tearDown(self):
+        # Windows 下未显式关闭的 sqlite 连接会锁住临时文件，清理前统一关闭
+        for obj in gc.get_objects():
+            if isinstance(obj, Database):
+                with suppress(Exception):
+                    obj.close()
+        gc.collect()
         self.tmp.cleanup()
 
     def write(self, rel, text):
@@ -211,9 +218,53 @@ class UpdateTest(unittest.TestCase):
         self.update()
         for name in ("甲条例", "某规定（三）"):
             old, new = self.law(name, "2011-01-27"), self.law(name, "2014-02-20")
-            self.assertEqual((old.valid_from, old.valid_to), ("2011-02-16", "2014-02-20"))
+            # 旧版有效到新版施行日的前一天
+            self.assertEqual((old.valid_from, old.valid_to), ("2011-02-16", "2014-02-19"))
             self.assertEqual((new.valid_from, new.valid_to), ("2014-02-20", "2099-12-31"))
             self.assertEqual(new.ver, 2)
+
+    def test_filename_written_and_date_correction_keeps_id(self):
+        folder = "部门规章/某部"
+        self.write(f"{folder}/甲法(2020-01-01).md",
+                   law_text("甲法", ["第一条 本规定自2020年2月1日起施行。"]))
+        self.update()
+        law = self.law("甲法")
+        self.assertEqual(law.filename, "甲法(2020-01-01)")
+        law_id = law.id
+
+        # 官网重发、公布日纠正：同一部法改名换日期，沿用原 id，filename 同步
+        old = self.root / folder / "甲法(2020-01-01).md"
+        old.rename(self.root / folder / "甲法(2020-01-05).md")
+        self.update()
+        rows = list(Law.select().where(Law.name == "甲法"))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].id, law_id)
+        self.assertEqual(rows[0].publish, "2020-01-05")
+        self.assertEqual(rows[0].filename, "甲法(2020-01-05)")
+
+    def test_future_effective_still_sets_day_before(self):
+        # 新版尚未施行（施行日在未来）：旧版 valid_to 仍取施行日前一天，不按公布日截断
+        self.write("部门规章/某部/甲法(2020-01-01).md",
+                   law_text("甲法", ["第一条 本规定自2020年2月1日起施行。"]))
+        self.write("部门规章/某部/甲法(2026-12-09).md",
+                   law_text("甲法", ["第一条 本规定自2027年1月1日起施行。"]))
+        self.update()
+        old = self.law("甲法", "2020-01-01")
+        new = self.law("甲法", "2026-12-09")
+        self.assertEqual(old.valid_to, "2026-12-31")
+        self.assertEqual(new.valid_to, "2099-12-31")
+
+    def test_same_effective_date_duplicate_not_degenerate(self):
+        # 同一版本被按通过日/发布日重复收录、施行日相同：不得写出早于旧版施行日的失效日
+        self.write("部门规章/某部/甲法(2021-11-16).md",
+                   law_text("甲法", ["第一条 本规定自2022年3月1日起施行。"]))
+        self.write("部门规章/某部/甲法(2022-01-04).md",
+                   law_text("甲法", ["第一条 本规定自2022年3月1日起施行。"]))
+        self.update()
+        old = self.law("甲法", "2021-11-16")
+        new = self.law("甲法", "2022-01-04")
+        self.assertGreaterEqual(old.valid_to, old.valid_from)
+        self.assertEqual(new.valid_to, "2099-12-31")
 
     def test_abolish_from_undated_file_but_not_from_case(self):
         self.write("法律/婚姻法(2001-04-28).md", law_text("婚姻法", ["第一条 内容"]))
@@ -331,7 +382,7 @@ class UpdateTest(unittest.TestCase):
         self.write("行政法规/甲规定(2008-02-14).md", law_text("甲规定", ["第一条 内容"]))
         self.write("行政法规/乙条例(2003-04-07).md", law_text("乙条例", ["第一条 内容"]))
         self.update()
-        self.assertEqual(self.law("甲规定", "2007-09-19").valid_to, "2008-02-14")
+        self.assertEqual(self.law("甲规定", "2007-09-19").valid_to, "2008-02-13")
         Law.update(valid_to="1970-01-01").where(Law.name == "乙条例").execute()  # 手工标记的已失效
         # 2008 年那份其实是另一部规定，改名后两部不再是同名版本
         (self.root / "行政法规/甲规定(2008-02-14).md").rename(self.root / "行政法规/甲规定二(2008-02-14).md")
