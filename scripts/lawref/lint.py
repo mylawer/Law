@@ -88,8 +88,15 @@ def lint_text(path: Path, text: str) -> list[Problem]:
         add(info + 1, "empty-body")
     headings = []
     articles = []
+    in_code_fence = False
     for n, raw in body:
         line = raw.strip()
+        # 代码块（如标准里的 XML/DTD 示例）里的标签和实体不是 HTML 错误
+        if line.startswith("```"):
+            in_code_fence = not in_code_fence
+            continue
+        if in_code_fence:
+            continue
         if BAD_CHAR.search(raw):
             add(n, "bad-char", repr(BAD_CHAR.search(raw).group(0)) + " " + line)
         if HTML.search(line):

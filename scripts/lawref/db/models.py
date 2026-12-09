@@ -38,11 +38,13 @@ class Category(BaseModel):
 
     @staticmethod
     def get_or_create_category(folder: Path) -> "Category":
+        # 统一用正斜杠存储：Windows 下 str(Path) 是反斜杠，会与既有分类重复
+        key = folder.as_posix()
         try:
-            return Category.get(folder=str(folder))
+            return Category.get(folder=key)
         except Category.DoesNotExist:
             pass
-        return Category.create(name=folder.parts[-1], folder=str(folder))
+        return Category.create(name=folder.name, folder=key)
 
 
 class LawFlag(enum.IntFlag):
