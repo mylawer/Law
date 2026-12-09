@@ -32,12 +32,21 @@ jobs:
         run: make setup
 
       - name: 抓取法律法规、行政法规、司法解释
+        id: download-all
         continue-on-error: true
-        run: .venv/bin/laws download-all --jobs 4
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/logs"
+          .venv/bin/laws download-all --jobs 4 2>&1 | tee "$RUNNER_TEMP/logs/download-all.log"
 
-      - name: 抓取部门规章
+      # 不传部门参数 = 国家规章库全部国务院部门的部门规章（按公布日期倒序翻页，
+      # 已收录的自动跳过）；--limit 0 表示不限数量。
+      - name: 抓取部门规章（全部国务院部门）
+        id: download-gz
         continue-on-error: true
-        run: .venv/bin/laws download-gz --jobs 4
+        run: |
+          set -o pipefail
+          .venv/bin/laws download-gz --limit 0 --jobs 4 2>&1 | tee "$RUNNER_TEMP/logs/download-gz.log"
 
       - name: 移入仓库
         run: .venv/bin/laws organize --apply
@@ -49,6 +58,43 @@ jobs:
         continue-on-error: true
         run: .venv/bin/laws lint --fix
 
+      # 抓取失败的条目（如旧页面无正文、附件是 PDF/图片）只在日志里，
+      # 这里汇总到运行摘要和 PR 正文，方便人工对照官方原文补录。
+      - name: 汇总抓取失败项
+        if: always()
+        run: |
+          set -euo pipefail
+          BODY="$RUNNER_TEMP/pr-body.md"
+          {
+            echo "## 自动更新法规数据"
+            echo
+            echo "由 update-laws 定时任务生成。"
+            echo
+            echo "新增的 .md 是工具自动移入的；日志里 organize 报出来的条目，以及下面列出的抓取失败项，需要人工对照官方原文确认后再手工放入。"
+            echo
+            echo "### 抓取失败、需人工补录"
+            echo
+            found=0
+            for f in "$RUNNER_TEMP"/logs/download-*.log; do
+              [ -f "$f" ] || continue
+              # 去掉 tqdm 的回车，只保留“  标题：原因”形式的失败行（中文冒号）
+              lines=$(tr '\r' '\n' < "$f" | grep -E '^  [^ ].*：' || true)
+              if [ -n "$lines" ]; then
+                echo "**$(basename "$f" .log)**"
+                echo
+                echo '```'
+                echo "$lines"
+                echo '```'
+                echo
+                found=1
+              fi
+            done
+            if [ "$found" = "0" ]; then
+              echo "无。"
+            fi
+          } > "$BODY"
+          cat "$BODY" >> "$GITHUB_STEP_SUMMARY"
+
       - name: 开 PR
         uses: peter-evans/create-pull-request@v7
         with:
@@ -56,8 +102,4 @@ jobs:
           branch: auto/update-laws
           delete-branch: true
           title: "自动更新法规数据"
-          body: |
-            由 update-laws 定时任务生成。
-
-            新增的 .md 是工具自动移入的；日志里 organize 报出来的条目
-            需要人工对照官方原文确认后再手工放入。
+          body-path: ${{ runner.temp }}/pr-body.md
