@@ -6,13 +6,23 @@ from pathlib import Path
 from docx import Document
 
 from lawref import lint
-from lawref.document import canonical_filename
+from lawref.db.analysis import extract_valid_from
+from lawref.document import INFO_END, canonical_filename
 from lawref.fetch.models import LawItem
 from lawref.fetch.pipeline import is_known, item_filename, should_ignore, with_effective_date
 from lawref.fetch.sources.gov import dated_note, dates_from_note
 from lawref.organize import organize_target, suspected_duplicate
 from lawref.parse import parse_epub, parse_html, parse_word
-from lawref.parse.content import build, drop_announcement, drop_toc, normalize_heading, parse_note, render
+from lawref.parse.content import (
+    build,
+    caption_publish_date,
+    drop_announcement,
+    drop_toc,
+    is_decision,
+    normalize_heading,
+    parse_note,
+    render,
+)
 from lawref.paths import ROOT
 from lawref.text import is_traditional
 
@@ -127,6 +137,42 @@ class HeadingTest(unittest.TestCase):
         out = parse("大同市人民代表大会常务委员会讨论决定重大事项的规定", "",
                     ["大同市人民代表大会常务委员会", "讨论决定重大事项的规定", "第一条 内容"])
         self.assertEqual(out[2:], ["第一条 内容"])
+
+
+class DecisionAndPublishDateTest(unittest.TestCase):
+
+    def test_decision_body_before_info_end(self):
+        out = parse(
+            "国务院关于修改和废止部分行政法规的决定",
+            "2020年1月1日 国务院令第732号公布",
+            ["一、对2部行政法规的部分条款予以修改。",
+             "二、对1部行政法规予以废止。",
+             "本决定自2020年3月1日起施行。"])
+        self.assertEqual(out[-1], INFO_END)
+        self.assertIn("一、对2部行政法规的部分条款予以修改。", out)
+        self.assertIn("本决定自2020年3月1日起施行。", out)
+        self.assertEqual(out.index(INFO_END), len(out) - 1)
+        # 施行日在 INFO 前也能解析出来
+        text = render(out)
+        self.assertEqual(extract_valid_from(text, "2020-01-01"), "2020-03-01")
+
+    def test_decision_with_articles_not_moved(self):
+        # 正文含「第X条」（贴了被修改法规全文）时不当作纯决定移动
+        self.assertFalse(is_decision("关于修改某法的决定", ["第一条 内容"]))
+
+    def test_publish_date_priority(self):
+        # 令第N号公布前的日期优先于审议通过日
+        note = ("2021年11月16日审议通过，2021年12月28日国家互联网信息办公室、"
+                "国家发展和改革委员会令第8号公布，2022年2月15日施行")
+        self.assertEqual(caption_publish_date(note), "2021-12-28")
+        # 没有令号时取「发布」前日期
+        self.assertEqual(caption_publish_date("2022年1月4日发布"), "2022-01-04")
+        # 只有审议通过日时不顶替，返回 None 待官网核对
+        self.assertIsNone(caption_publish_date("2021年11月16日审议通过"))
+        # 题注第一个非通过日期
+        self.assertEqual(
+            caption_publish_date("2021年11月16日审议通过，2021年12月28日公布"),
+            "2021-12-28")
 
 
 class WordParserTest(unittest.TestCase):
