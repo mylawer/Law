@@ -15,7 +15,7 @@
     "date_formats": ["%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d", "%Y年%m月%d日"]
   },
   "departments": [
-    {"name": "财政部", "folder": "财政部", "home": "https://www.mof.gov.cn/", "list_urls": []},
+    {"name": "财政部", "folder": "财政部", "home": "https://www.mof.gov.cn/", "list_urls": ["http://tfs.mof.gov.cn/caizhengbuling/index.htm"], "title_prefix": "^\\s*[一-龥、\\s]{2,60}?令第\\s*\\d+\\s*号\\s*[-—]+\\s*"},
     {"name": "工业和信息化部", "folder": "工业和信息化部", "home": "https://www.miit.gov.cn/", "list_urls": []},
     {"name": "公安部", "folder": "公安部", "home": "https://www.mps.gov.cn/", "list_urls": []},
     {"name": "国家安全部", "folder": "国家安全部", "enabled": false, "note": "无公开规章栏目", "home": "", "list_urls": []},
@@ -35,7 +35,7 @@
     {"name": "国家民族事务委员会", "folder": "国家民族事务委员会", "home": "https://www.neac.gov.cn/", "list_urls": []},
     {"name": "国家税务总局", "folder": "国家税务总局", "home": "https://www.chinatax.gov.cn/", "list_urls": []},
     {"name": "国家体育总局", "folder": "国家体育总局", "home": "https://www.sport.gov.cn/", "list_urls": []},
-    {"name": "国家统计局", "folder": "国家统计局", "home": "https://www.stats.gov.cn/", "list_urls": []},
+    {"name": "国家统计局", "folder": "国家统计局", "home": "https://www.stats.gov.cn/", "list_urls": ["https://www.stats.gov.cn/gk/tjfg/gz/"]},
     {"name": "国家卫生健康委员会", "folder": "国家卫生健康委员会", "home": "https://www.nhc.gov.cn/", "list_urls": [], "title_exclude": "食品安全国家标准|国家标准|行业标准|修改单|三新食品|诊断标准|检测标准|质量控制标准|标准的通告|标准的公告"},
     {"name": "国家新闻出版署", "folder": "国家新闻出版署", "home": "https://www.nppa.gov.cn/", "list_urls": []},
     {"name": "国家医疗保障局", "folder": "国家医疗保障局", "home": "https://www.nhsa.gov.cn/", "list_urls": []},
