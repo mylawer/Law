@@ -45,7 +45,7 @@
     {"name": "海关总署", "folder": "海关总署", "home": "https://www.customs.gov.cn/", "list_urls": []},
     {"name": "交通运输部", "folder": "交通运输部", "home": "https://www.mot.gov.cn/", "list_urls": ["http://xxgk.mot.gov.cn/gz/"]},
     {"name": "教育部", "folder": "教育部", "home": "https://www.moe.gov.cn/", "list_urls": ["http://www.moe.gov.cn/jyb_sjzl/sjzl_zcfg/zcfg_jybmgz/index.html"]},
-    {"name": "科学技术部", "folder": "科学技术部", "home": "https://www.most.gov.cn/", "list_urls": []},
+    {"name": "科学技术部", "folder": "科学技术部", "home": "https://www.most.gov.cn/", "list_urls": ["https://www.most.gov.cn/xxgk/xinxifenlei/zc/gz/"], "title_exclude": "主动公开基本目录|政府公开目录"},
     {"name": "民政部", "folder": "民政部", "home": "https://www.mca.gov.cn/", "list_urls": []},
     {"name": "农业农村部", "folder": "农业农村部", "home": "https://www.moa.gov.cn/", "list_urls": ["https://www.moa.gov.cn/gk/nyncbgzk/"], "title_exclude": "公告\\s*第?\\s*\\d+\\s*号|主动公开基本目录|目录清单"},
     {"name": "人力资源社会保障部", "folder": "人力资源社会保障部", "aliases": ["人社部"], "home": "https://www.mohrss.gov.cn/", "list_urls": []},
@@ -55,7 +55,7 @@
     {"name": "市场监督管理总局", "folder": "市场监督管理总局", "aliases": ["市场监管总局", "市场监管"], "home": "https://www.samr.gov.cn/", "list_urls": [{"url": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/fgs/", "type": "jpaas", "page_size": 20}]},
     {"name": "水利部", "folder": "水利部", "home": "https://www.mwr.gov.cn/", "list_urls": []},
     {"name": "司法部", "folder": "司法部", "home": "https://www.moj.gov.cn/", "list_urls": []},
-    {"name": "退役军人事务部", "folder": "退役军人事务部", "home": "https://www.mva.gov.cn/", "list_urls": []},
+    {"name": "退役军人事务部", "folder": "退役军人事务部", "home": "https://www.mva.gov.cn/", "list_urls": ["https://www.mva.gov.cn/gongkai/zfxxgkpt/zhengce/guizhang/index.html"]},
     {"name": "外交部", "folder": "外交部", "home": "https://www.fmprc.gov.cn/", "list_urls": []},
     {"name": "文化和旅游部", "folder": "文化和旅游部", "home": "https://www.mct.gov.cn/", "list_urls": ["https://zwgk.mct.gov.cn/zcfgk/"]},
     {"name": "应急管理部", "folder": "应急管理部", "home": "https://www.mem.gov.cn/", "list_urls": ["https://www.mem.gov.cn/gk/zfxxgkpt/fdzdgknr/gz11/"]},
@@ -66,7 +66,7 @@
     {"name": "中国银行保险监督管理委员会", "folder": "中国银行保险监督管理委员会", "enabled": false, "note": "已并入国家金融监督管理总局", "home": "https://www.cbirc.gov.cn/", "list_urls": []},
     {"name": "中国证券监督管理委员会", "folder": "中国证券监督管理委员会", "home": "https://www.csrc.gov.cn/", "list_urls": ["https://www.csrc.gov.cn/csrc/c106256/fg.shtml"]},
     {"name": "中央人民政府政务院", "folder": "中央人民政府政务院", "enabled": false, "note": "历史机构，无现行官网", "home": "", "list_urls": []},
-    {"name": "住房和城乡建设部", "folder": "住房和城乡建设部", "home": "https://www.mohurd.gov.cn/", "list_urls": []},
+    {"name": "住房和城乡建设部", "folder": "住房和城乡建设部", "home": "https://www.mohurd.gov.cn/", "list_urls": [{"url": "https://www.mohurd.gov.cn/gongkai/zhengce/gzk/index.html", "type": "jpaas", "page_size": 20}]},
     {"name": "自然资源部", "folder": "自然资源部", "home": "https://www.mnr.gov.cn/", "list_urls": ["https://gk.mnr.gov.cn/zc/gz/"]}
   ]
 }
