@@ -48,12 +48,14 @@ USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 # 列表里常见的日期写法：2024-01-01、2024/1/1、2024.01.01、2024年1月1日
 _DATE_RE = re.compile(r"(?:19|20)\d{2}\s*[-/\.年]\s*\d{1,2}\s*[-/\.月]\s*\d{1,2}\s*日?")
 _TITLE_DATE_RE = re.compile(r"\s*[（(]?\s*(?:19|20)\d{2}\s*[-/\.年]\s*\d{1,2}\s*[-/\.月]\s*\d{1,2}\s*日?\s*[）)]?\s*$")
-# 结尾的题注式元数据括号，如“（2015年10月29日证监会令第118号公布 根据……修订）”。
-# 必须同时含完整年月日与公布/施行/修订等词，避免误删“（试行）”“（2025年版）”。
-_TITLE_META_PAREN_RE = re.compile(
-    r"\s*[（(][^（）()]*?(?:19|20)\d{2}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日"
-    r"[^（）()]*?(?:公布|发布|施行|修订|修正|修改|审议通过|批准|废止|重新公布)"
-    r"[^（）()]*?[）)]\s*$"
+# 题注起始：左括号（可选）+ 完整年月日。题注常含嵌套括号（如“根据《决定》（令第X号）修订”），
+# 无法用“匹配到最后一个右括号”的正则处理，因此改为从题注起始处整体截断。
+_TITLE_META_START_RE = re.compile(
+    r"[（(]?\s*(?:19|20)\d{2}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日"
+)
+# 日期之后出现这些词，才认定是公布/修订题注，避免误删“（2025年版）”等版本标注。
+_TITLE_META_KW_RE = re.compile(
+    r"公布|发布|施行|修订|修正|修改|审议通过|批准|废止|重新公布|令第?\s*\d+\s*号"
 )
 # 无年份的短日期：[09-24]、09/24、9月24日。前后不能紧贴数字或汉字，
 # 避免把“第1-2条”“1-2项”之类误判成日期。
@@ -140,12 +142,26 @@ def normalize_date(text: str | None, today: date | None = None) -> str | None:
 
 def clean_title(text: str) -> str:
     title = re.sub(r"\s+", " ", text or "").strip()
-    # 题注括号可能有多层（公布、修订、再修订），循环去除。
-    for _ in range(3):
-        stripped = _TITLE_META_PAREN_RE.sub("", title).strip()
-        if stripped == title:
-            break
-        title = stripped
+    # 题注通常位于标题末尾，形如“名称 （YYYY年M月D日……公布/修订……）”，
+    # 也可能无括号直接跟“YYYY年M月D日……令第X号公布”。取最后一个“日期+公布类关键词”
+    # 的起始位置截断，兼容嵌套括号与括号后的下载链接等杂散文本。
+    cut = None
+    for m in _TITLE_META_START_RE.finditer(title):
+        if not _TITLE_META_KW_RE.search(title[m.start():]):
+            continue
+        # 题注从第一个“公布/施行/修订”日期开始；其后的日期多为修订引用，不能再截断。
+        start = m.start()
+        # 若日期前是空白且更前面是左括号，把左括号一并去掉。
+        j = start
+        while j > 0 and title[j - 1] in " \t":
+            j -= 1
+        if j > 0 and title[j - 1] in "（(":
+            start = j - 1
+        cut = start
+        break
+    if cut is not None:
+        title = title[:cut]
+    title = _TITLE_STRIP_RE.sub("", title).strip()
     title = _TITLE_DATE_RE.sub("", title).strip()
     return title
 
