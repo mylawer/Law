@@ -1,0 +1,120 @@
+import unittest
+from pathlib import Path
+
+from lawref.fetch.sources import dept_sites
+from lawref.paths import ROOT
+
+DEPT = {
+    "name": "测试部",
+    "folder": "测试部",
+    "home": "https://example.gov.cn/",
+    "list_urls": [],
+    "title_include": r"办法|规定|规则|细则|条例|决定|命令|标准|名录|目录|准则|规程|规范|公告",
+    "title_exclude": r"征求意见|草案|解读|答记者问|通知$|批复|复函|意见$",
+}
+
+
+class DateTest(unittest.TestCase):
+    def test_formats(self):
+        self.assertEqual(dept_sites.normalize_date("2024-01-05"), "2024-01-05")
+        self.assertEqual(dept_sites.normalize_date("2024/1/5"), "2024-01-05")
+        self.assertEqual(dept_sites.normalize_date("2024年1月5日"), "2024-01-05")
+        self.assertEqual(dept_sites.normalize_date("2024.01.05"), "2024-01-05")
+
+    def test_invalid(self):
+        self.assertIsNone(dept_sites.normalize_date("没有日期"))
+        self.assertIsNone(dept_sites.normalize_date("2024-13-40"))
+
+
+class ExtractTest(unittest.TestCase):
+    def test_heuristic_list(self):
+        html = """
+        <ul>
+          <li><a href="/art/1.html">某行业管理办法（2024-02-01）</a><span>2024-02-01</span></li>
+          <li><a href="/art/2.html">关于征求《另一办法》意见的通知</a><span>2024-03-01</span></li>
+          <li><a href="/art/3.html">某行业实施细则</a><span>2024年3月2日</span></li>
+        </ul>
+        """
+        items = dept_sites.extract_items(html, "https://example.gov.cn/list/", DEPT)
+        self.assertEqual([i.title for i in items], ["某行业管理办法", "某行业实施细则"])
+        self.assertEqual(items[0].publication_date, "2024-02-01")
+        self.assertEqual(items[0].file_link, "https://example.gov.cn/art/1.html")
+        self.assertEqual(items[0].folder, "部门规章/测试部")
+        self.assertEqual(items[1].publication_date, "2024-03-02")
+
+    def test_explicit_selectors(self):
+        dept = {**DEPT, "item_selector": ".list li", "title_selector": "a",
+                "date_selector": ".date", "link_selector": "a"}
+        html = """
+        <ul class="list">
+          <li><a href="/a.html">某事项管理规定</a><span class="date">2023-05-06</span></li>
+        </ul>
+        """
+        items = dept_sites.extract_items(html, "https://example.gov.cn/", dept)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].title, "某事项管理规定")
+        self.assertEqual(items[0].publication_date, "2023-05-06")
+
+    def test_dedupe_and_skip_javascript(self):
+        html = """
+        <li><a href="/a.html">某专项管理办法</a><span>2024-01-01</span></li>
+        <li><a href="/a.html">某专项管理办法</a><span>2024-01-01</span></li>
+        <li><a href="javascript:void(0)">某事项管理规定</a></li>
+        """
+        items = dept_sites.extract_items(html, "https://example.gov.cn/", DEPT)
+        self.assertEqual(len(items), 1)
+
+
+class PaginationTest(unittest.TestCase):
+    def test_query_param(self):
+        dept = {"page_param": "page", "page_start": 1}
+        self.assertEqual(dept_sites.page_url("https://x.gov.cn/list/", dept, 1),
+                         "https://x.gov.cn/list/")
+        self.assertEqual(dept_sites.page_url("https://x.gov.cn/list/", dept, 2),
+                         "https://x.gov.cn/list/?page=2")
+        self.assertEqual(dept_sites.page_url("https://x.gov.cn/list/?a=1", dept, 2),
+                         "https://x.gov.cn/list/?a=1&page=2")
+
+    def test_template(self):
+        dept = {"page_template": "https://x.gov.cn/list/index_{page}.html"}
+        self.assertEqual(dept_sites.page_url("https://x.gov.cn/list/index.html", dept, 3),
+                         "https://x.gov.cn/list/index_3.html")
+
+
+class DiscoverTest(unittest.TestCase):
+    def test_find_column(self):
+        html = """
+        <nav>
+          <a href="/about/">机构简介</a>
+          <a href="/fgs/">政策法规</a>
+          <a href="/news/">新闻动态</a>
+        </nav>
+        """
+        urls = dept_sites.discover_list_urls(html, "https://x.gov.cn/")
+        self.assertEqual(urls, ["https://x.gov.cn/fgs/"])
+
+
+class ConfigTest(unittest.TestCase):
+    def test_all_folders_exist(self):
+        cfg = dept_sites.load_config()
+        root = ROOT / "部门规章"
+        if not root.is_dir():
+            self.skipTest("仓库目录不存在")
+        disk = {p.name for p in root.iterdir() if p.is_dir()}
+        missing = [d["folder"] for d in cfg["departments"] if d["folder"] not in disk]
+        self.assertEqual(missing, [], f"配置里的目录在 部门规章/ 下不存在：{missing}")
+
+    def test_disabled_have_reason(self):
+        cfg = dept_sites.load_config()
+        for d in cfg["departments"]:
+            if not d.get("enabled", True):
+                self.assertTrue(d.get("note"), f"{d['name']} 禁用但没写原因")
+
+    def test_select_by_name_and_folder(self):
+        cfg = dept_sites.load_config()
+        picked = dept_sites.select_departments(cfg, ["市场监管"])
+        self.assertEqual([d["name"] for d in picked], ["市场监督管理总局"])
+
+
+if __name__ == "__main__":
+    unittest.main()

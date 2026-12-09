@@ -29,6 +29,7 @@ from lawref.fetch.sources import (
     GovRegulationDatabaseProvider,
     NationalLawDatabaseProvider,
     WikisourceProvider,
+    dept_sites,
     flk,
 )
 from lawref.parse import ParseError, parse_file
@@ -268,5 +269,48 @@ def parse_file_command(path: Path, folder: str, title: str | None, publish: str 
     click.echo("运行 `laws organize` 查看并移入仓库；刑法、民法典需要手动移入")
 
 
+@click.command("fetch-dept-sites")
+@click.option("--dept", "departments", multiple=True,
+              help="部门名或目录名，可多次传入或逗号分隔；默认抓取配置里全部启用的部门")
+@limit_option
+@click.option("--pages", type=int, default=None,
+              help="每个列表源翻几页，默认取配置 max_pages（2）")
+@click.option("--probe", is_flag=True, help="只抓列表页、报告候选数和样例，不下载正文")
+@click.option("--config", type=click.Path(exists=True, dir_okay=False, path_type=Path), default=None,
+              help="部门官网配置 JSON，默认用包内 fetch/dept_sites.json")
+@async_command
+async def fetch_dept_sites(departments: tuple[str, ...], limit: int, pages: int | None,
+                           probe: bool, config: Path | None, jobs: int):
+    """从各部门官网直采规章，作为国家规章库滞后 1–2 个月时的补充。
+
+    列表页地址和选择器在 fetch/dept_sites.json 配置；先用 --probe 看每个部门
+    能抽到多少条、样例标题和日期是否正确，再正式抓取。--limit 是每个部门的上限。
+    """
+    cfg = dept_sites.load_config(config)
+    try:
+        targets = dept_sites.select_departments(cfg, list(departments))
+    except KeyError as e:
+        raise click.BadParameter(f"找不到部门：{e.args[0]}", param_hint="--dept") from e
+
+    if probe:
+        for dept in targets:
+            if not dept.get("enabled", True):
+                click.echo(f"\n== {dept['name']}（已禁用：{dept.get('note', '')}）")
+                continue
+            click.echo(f"\n== {dept['name']}")
+            for r in await dept_sites.probe_department(dept, max_pages=pages or 1):
+                if r.ok:
+                    click.echo(f"  [OK] {r.url}  候选 {r.count} 条")
+                    for title, date in r.samples:
+                        click.echo(f"      {date or '----------'}  {title}")
+                else:
+                    click.echo(f"  [失败] {r.url or dept.get('home', '')}：{r.error}", err=True)
+        return
+
+    click.echo(f"部门官网直采：{len(targets)} 个部门，每部门最多 {limit if limit > 0 else '不限'} 部")
+    result = await dept_sites.collect(cfg, targets, limit=limit, pages=pages, jobs=jobs)
+    finish(result)
+
+
 COMMANDS = [download, download_all, download_dlc, download_gz, download_list, download_versions, download_url,
-            download_wikisource, parse_file_command]
+            download_wikisource, parse_file_command, fetch_dept_sites]

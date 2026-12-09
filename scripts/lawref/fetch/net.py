@@ -117,6 +117,15 @@ async def get_json(method: str, url: str, **kwargs) -> Any:
     return await _request(method, url, _read_json, **kwargs)
 
 
+async def get_text(url: str, headers: dict | None = None) -> str:
+    """读取 HTML 等文本响应；编码由 aiohttp 按响应头/页面声明处理。"""
+
+    async def handle(response: aiohttp.ClientResponse) -> str:
+        return await response.text(errors="replace")
+
+    return await _request("GET", url, handle, headers=headers)
+
+
 async def download(url: str, path: Path, headers: dict | None = None) -> None:
     """下载到 path。先写临时文件，中断时不会留下半个文件被当成缓存。"""
     tmp = path.with_name(f"{path.name}.{id(asyncio.current_task())}.part")

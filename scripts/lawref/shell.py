@@ -199,6 +199,17 @@ def download_rules():
     laws("download-gz", *([department] if department else []), "--limit", ask_limit())
 
 
+def download_dept_sites():
+    department = prompt.text("部门名称（留空抓取全部启用部门），如 市场监督管理总局", default="")
+    args = ["fetch-dept-sites"]
+    if department:
+        args += ["--dept", department]
+    if prompt.confirm("只探测列表页、不下载正文（--probe）？", default=False):
+        args.append("--probe")
+    args += ["--limit", ask_limit()]
+    laws(*args)
+
+
 def download_state_council_decisions():
     args = ["download-wikisource", "国务院关于修改和废止部分行政法规的决定"]
     if prompt.confirm("「另见」里的「废止和修改」「修改」「废止」部分行政法规的决定也一起下载？", default=True):
@@ -388,8 +399,10 @@ MENU = Menu("LawRefBook 数据工具", [
         Menu("地方性法规", description="国家法律法规数据库，按地区写进 DLC", items=[
             Action("按地区下载", download_dlc, "laws download-dlc <地区…> --limit N"),
         ]),
-        Menu("部门规章", description="国家规章库 www.gov.cn", items=[
-            Action("按部门下载", download_rules, "laws download-gz [部门] --limit N"),
+        Menu("部门规章", description="国家规章库 www.gov.cn，以及各部门官网直采", items=[
+            Action("按部门下载（国家规章库）", download_rules, "laws download-gz [部门] --limit N"),
+            Action("部门官网直采（规章库滞后时补充）", download_dept_sites,
+                   "laws fetch-dept-sites [--dept 部门] [--probe] --limit N"),
         ]),
         Menu("维基文库", description="zh.wikisource.org，历史版本、国务院的决定", items=[
             Action("国务院修改和废止行政法规的决定", download_state_council_decisions,
