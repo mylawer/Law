@@ -67,6 +67,8 @@ _TITLE_NOISE_RE = re.compile(
     r"解读|答记者问|负责人就|一图读懂|图解|新闻发布会|在线访谈|"
     r"征求意见|意见征集|草案|送审稿"
 )
+# 国务院令是行政法规（顶层“行政法规”目录），不进部门规章直采
+_ADMIN_ORDER_RE = re.compile(r"国务院令\s*第?\s*\d+\s*号")
 _TITLE_STRIP_RE = re.compile(r"^[\s»>·•\-—_:：]+|[\s»>·•\-—_:：]+$")
 # 首页自动发现栏目时，锚文本命中的关键词
 _COLUMN_RE = re.compile(r"政策法规|法律法规|法规规章|规章库|规章|法规文件|政策文件|规范性文件|法规")
@@ -182,7 +184,7 @@ def extract_items(html: str, base_url: str, dept: dict) -> list[LawItem]:
         title = clean_title(title)
         bare = _TITLE_STRIP_RE.sub("", title)
         if (len(title) < 6 or bare in _NAV_TITLES
-                or _TITLE_NOISE_RE.search(title)
+                or _TITLE_NOISE_RE.search(title) or _ADMIN_ORDER_RE.search(title)
                 or not include.search(title) or exclude.search(title)):
             return
         url = _abs_url(base_url, href)

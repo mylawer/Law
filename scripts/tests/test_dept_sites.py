@@ -100,6 +100,17 @@ class ExtractTest(unittest.TestCase):
         items = dept_sites.extract_items(html, "https://example.gov.cn/list/", DEPT)
         self.assertEqual([i.title for i in items], ["某专项管理办法"])
 
+    def test_admin_regulation_order_excluded(self):
+        # 国务院令是行政法规，不进入部门规章
+        html = """
+        <ul>
+          <li><a href="/a.html">非银行支付机构监督管理条例(国务院令 第768号)</a></li>
+          <li><a href="/b.html">某部门规章管理办法（部门令第131号）</a></li>
+        </ul>
+        """
+        items = dept_sites.extract_items(html, "https://example.gov.cn/", DEPT)
+        self.assertEqual([i.title for i in items], ["某部门规章管理办法（部门令第131号）"])
+
     def test_short_date_in_sibling_dd(self):
         # 审计署：标题 <dd> 与日期 <dd>[09-24]</dd> 相邻
         html = """
