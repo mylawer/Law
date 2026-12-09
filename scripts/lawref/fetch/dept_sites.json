@@ -57,16 +57,16 @@
     {"name": "司法部", "folder": "司法部", "home": "https://www.moj.gov.cn/", "list_urls": []},
     {"name": "退役军人事务部", "folder": "退役军人事务部", "home": "https://www.mva.gov.cn/", "list_urls": []},
     {"name": "外交部", "folder": "外交部", "home": "https://www.fmprc.gov.cn/", "list_urls": []},
-    {"name": "文化和旅游部", "folder": "文化和旅游部", "home": "https://www.mct.gov.cn/", "list_urls": []},
+    {"name": "文化和旅游部", "folder": "文化和旅游部", "home": "https://www.mct.gov.cn/", "list_urls": ["https://zwgk.mct.gov.cn/zcfgk/"]},
     {"name": "应急管理部", "folder": "应急管理部", "home": "https://www.mem.gov.cn/", "list_urls": []},
     {"name": "中国地震局", "folder": "中国地震局", "home": "https://www.cea.gov.cn/", "list_urls": []},
     {"name": "中国海警局", "folder": "中国海警局", "enabled": false, "note": "无公开规章栏目", "home": "", "list_urls": []},
-    {"name": "中国气象局", "folder": "中国气象局", "home": "https://www.cma.gov.cn/", "list_urls": []},
+    {"name": "中国气象局", "folder": "中国气象局", "home": "https://www.cma.gov.cn/", "list_urls": ["http://www.cma.gov.cn/gzk/index.html"]},
     {"name": "中国人民银行", "folder": "中国人民银行", "aliases": ["人民银行", "央行"], "home": "https://www.pbc.gov.cn/", "list_urls": []},
     {"name": "中国银行保险监督管理委员会", "folder": "中国银行保险监督管理委员会", "enabled": false, "note": "已并入国家金融监督管理总局", "home": "https://www.cbirc.gov.cn/", "list_urls": []},
-    {"name": "中国证券监督管理委员会", "folder": "中国证券监督管理委员会", "home": "https://www.csrc.gov.cn/", "list_urls": []},
+    {"name": "中国证券监督管理委员会", "folder": "中国证券监督管理委员会", "home": "https://www.csrc.gov.cn/", "list_urls": ["https://www.csrc.gov.cn/csrc/c106256/fg.shtml"]},
     {"name": "中央人民政府政务院", "folder": "中央人民政府政务院", "enabled": false, "note": "历史机构，无现行官网", "home": "", "list_urls": []},
     {"name": "住房和城乡建设部", "folder": "住房和城乡建设部", "home": "https://www.mohurd.gov.cn/", "list_urls": []},
-    {"name": "自然资源部", "folder": "自然资源部", "home": "https://www.mnr.gov.cn/", "list_urls": []}
+    {"name": "自然资源部", "folder": "自然资源部", "home": "https://www.mnr.gov.cn/", "list_urls": ["https://gk.mnr.gov.cn/zc/gz/"]}
   ]
 }

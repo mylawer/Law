@@ -145,6 +145,19 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(items[0].title, "专利优先审查管理办法（局令第85号）")
         self.assertEqual(items[0].publication_date, "2026-07-30")
 
+    def test_strip_trailing_promulgation_parenthetical(self):
+        # 证监：锚文本把“公布/修订”题注整段包在标题里
+        raw = ("中国证监会派出机构监管职责规定 （2015年10月29日证监会令第118号公布 "
+               "根据2022年5月31日证监会令第199号《关于修改〈中国证监会派出机构监管职责规定〉的决定》修订）")
+        self.assertEqual(dept_sites.clean_title(raw), "中国证监会派出机构监管职责规定")
+        # 多层题注循环去除
+        raw2 = "某办法（2010年1月1日公布 根据2018年3月1日修订 根据2024年5月1日修正）"
+        self.assertEqual(dept_sites.clean_title(raw2), "某办法")
+        # 不含完整日期/公布词的版本标注必须保留
+        self.assertEqual(dept_sites.clean_title("鼓励外商投资产业目录（2025年版）"),
+                         "鼓励外商投资产业目录（2025年版）")
+        self.assertEqual(dept_sites.clean_title("某管理办法（试行）"), "某管理办法（试行）")
+
     def test_title_attribute_preferred(self):
         # 可见文本被 CSS 截断时，使用更长的 title 属性
         html = """
