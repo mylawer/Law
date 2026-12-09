@@ -48,6 +48,13 @@ USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 # 列表里常见的日期写法：2024-01-01、2024/1/1、2024.01.01、2024年1月1日
 _DATE_RE = re.compile(r"(?:19|20)\d{2}\s*[-/\.年]\s*\d{1,2}\s*[-/\.月]\s*\d{1,2}\s*日?")
 _TITLE_DATE_RE = re.compile(r"\s*[（(]?\s*(?:19|20)\d{2}\s*[-/\.年]\s*\d{1,2}\s*[-/\.月]\s*\d{1,2}\s*日?\s*[）)]?\s*$")
+# 结尾的题注式元数据括号，如“（2015年10月29日证监会令第118号公布 根据……修订）”。
+# 必须同时含完整年月日与公布/施行/修订等词，避免误删“（试行）”“（2025年版）”。
+_TITLE_META_PAREN_RE = re.compile(
+    r"\s*[（(][^（）()]*?(?:19|20)\d{2}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日"
+    r"[^（）()]*?(?:公布|发布|施行|修订|修正|修改|审议通过|批准|废止|重新公布)"
+    r"[^（）()]*?[）)]\s*$"
+)
 # 无年份的短日期：[09-24]、09/24、9月24日。前后不能紧贴数字或汉字，
 # 避免把“第1-2条”“1-2项”之类误判成日期。
 _SHORT_DATE_RE = re.compile(
@@ -133,6 +140,12 @@ def normalize_date(text: str | None, today: date | None = None) -> str | None:
 
 def clean_title(text: str) -> str:
     title = re.sub(r"\s+", " ", text or "").strip()
+    # 题注括号可能有多层（公布、修订、再修订），循环去除。
+    for _ in range(3):
+        stripped = _TITLE_META_PAREN_RE.sub("", title).strip()
+        if stripped == title:
+            break
+        title = stripped
     title = _TITLE_DATE_RE.sub("", title).strip()
     return title
 
