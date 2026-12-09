@@ -177,8 +177,35 @@ def _date_context(anchor, row=None) -> str:
     return " ".join(parts)
 
 
+_DATA_SCRIPT_TYPE_RE = re.compile(
+    r'type\s*=\s*["\']?\s*(?:text/xml|text/template|text/html|application/(?:json|xml))',
+    re.I,
+)
+_SCRIPT_BLOCK_RE = re.compile(r"<script\b([^>]*)>(.*?)</script\s*>", re.S | re.I)
+
+
+def _unwrap_data_scripts(html: str) -> str:
+    """解包数据岛脚本（text/xml、application/json 等），移除可执行 JS。
+
+    部分政府站（如国家知识产权局 jpage）把列表 HTML 放在
+    ``<script type="text/xml"><datastore>...`` 中，BeautifulSoup 会把
+    script 内容当作原始文本，导致内部链接无法解析。
+    """
+
+    def repl(m: re.Match) -> str:
+        attrs, inner = m.group(1), m.group(2)
+        if _DATA_SCRIPT_TYPE_RE.search(attrs):
+            return inner
+        return ""
+
+    return _SCRIPT_BLOCK_RE.sub(repl, html)
+
+
 def extract_items(html: str, base_url: str, dept: dict) -> list[LawItem]:
     """从列表页 HTML 抽取规章条目。选择器缺失时走通用启发式。"""
+    # 先解包 script 数据岛，再剥离 CDATA 标记，否则内部 <a> 不会被解析成节点。
+    html = _unwrap_data_scripts(html)
+    html = re.sub(r"<!\[CDATA\[(.*?)\]\]>", r"\1", html, flags=re.S)
     soup = BeautifulSoup(html, "html.parser")
     folder = f"部门规章/{dept['folder']}"
     include = re.compile(dept.get("title_include") or r".")

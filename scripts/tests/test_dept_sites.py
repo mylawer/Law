@@ -128,6 +128,23 @@ class ExtractTest(unittest.TestCase):
             ["注册会计师行业严重失信主体名单管理办法", "全国社会保障基金境内投资管理办法"],
         )
 
+    def test_cdata_and_xml_script_island_unwrapped(self):
+        # 国家知识产权局：列表嵌在 <script type="text/xml"> + CDATA 数据岛中
+        html = """
+        <script type="text/xml"><datastore>
+        <recordset><record><![CDATA[
+          <ul class="list">
+            <li><a href="/a.html">专利优先审查管理办法（局令第85号）</a><span>2026-07-30</span></li>
+          </ul>
+        ]]></record></recordset>
+        </datastore></script>
+        <script>var x = 1; document.write("不会被当成链接");</script>
+        """
+        items = dept_sites.extract_items(html, "https://example.gov.cn/", DEPT)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].title, "专利优先审查管理办法（局令第85号）")
+        self.assertEqual(items[0].publication_date, "2026-07-30")
+
     def test_title_attribute_preferred(self):
         # 可见文本被 CSS 截断时，使用更长的 title 属性
         html = """
