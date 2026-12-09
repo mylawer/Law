@@ -48,6 +48,15 @@ jobs:
           set -o pipefail
           .venv/bin/laws download-gz --limit 0 --jobs 4 2>&1 | tee "$RUNNER_TEMP/logs/download-gz.log"
 
+      # 国家规章库比部门官网滞后约 1–2 个月，再从各部门官网直采最新规章。
+      # 列表页/选择器在 scripts/lawref/fetch/dept_sites.json 配置；单个部门失败不影响其他部门。
+      - name: 抓取部门官网最新规章（直采）
+        id: download-dept-sites
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          .venv/bin/laws fetch-dept-sites --limit 0 --pages 2 --jobs 4 2>&1 | tee "$RUNNER_TEMP/logs/dept-sites.log"
+
       - name: 移入仓库
         run: .venv/bin/laws organize --apply
 
@@ -75,7 +84,7 @@ jobs:
             echo "### 抓取失败、需人工补录"
             echo
             found=0
-            for f in "$RUNNER_TEMP"/logs/download-*.log; do
+            for f in "$RUNNER_TEMP"/logs/*.log; do
               [ -f "$f" ] || continue
               # 去掉 tqdm 的回车，只保留“  标题：原因”形式的失败行（中文冒号）
               lines=$(tr '\r' '\n' < "$f" | grep -E '^  [^ ].*：' || true)
