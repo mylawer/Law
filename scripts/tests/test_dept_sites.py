@@ -153,6 +153,14 @@ class ExtractTest(unittest.TestCase):
         # 多层题注循环去除
         raw2 = "某办法（2010年1月1日公布 根据2018年3月1日修订 根据2024年5月1日修正）"
         self.assertEqual(dept_sites.clean_title(raw2), "某办法")
+        # 题注内含嵌套括号（修订决定的令号）
+        nested = ("医师外出会诊管理暂行规定 （2005年4月30日卫生部令第42号公布 "
+                  "自2005年7月1日起施行 根据2026年6月5日《关于修改部分规章的决定》"
+                  "（国家卫生健康委员会令第17号）修订）")
+        self.assertEqual(dept_sites.clean_title(nested), "医师外出会诊管理暂行规定")
+        # 无括号、日期直接跟令号/公布
+        bare = "渔业港航监督行政处罚规定 2000年6月13日农业部令第34号公布，2025年修订"
+        self.assertEqual(dept_sites.clean_title(bare), "渔业港航监督行政处罚规定")
         # 不含完整日期/公布词的版本标注必须保留
         self.assertEqual(dept_sites.clean_title("鼓励外商投资产业目录（2025年版）"),
                          "鼓励外商投资产业目录（2025年版）")
