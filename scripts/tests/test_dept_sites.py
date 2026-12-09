@@ -63,6 +63,44 @@ class ExtractTest(unittest.TestCase):
         items = dept_sites.extract_items(html, "https://example.gov.cn/", DEPT)
         self.assertEqual(len(items), 1)
 
+    def test_date_in_adjacent_sibling(self):
+        # 市场监管总局 jpaas 列表：标题和日期是相邻的两个 <li>
+        html = """
+        <ul>
+          <li class="content"><a href="/a.html" title="某专项管理办法">某专项管理办法</a></li>
+          <li class="time">2026-12-04</li>
+          <li class="content"><a href="/b.html">另一行业实施细则</a></li>
+          <li class="time">2026-07-22</li>
+        </ul>
+        """
+        items = dept_sites.extract_items(html, "https://example.gov.cn/list/", DEPT)
+        self.assertEqual([i.title for i in items], ["某专项管理办法", "另一行业实施细则"])
+        self.assertEqual([i.publication_date for i in items], ["2026-12-04", "2026-07-22"])
+
+
+class SourceConfigTest(unittest.TestCase):
+    def test_normalize_sources(self):
+        dept = {"list_urls": ["https://a/", {"url": "https://b/", "type": "jpaas", "page_size": 10}]}
+        self.assertEqual(dept_sites.normalize_sources(dept), [
+            {"url": "https://a/", "type": "html"},
+            {"url": "https://b/", "type": "jpaas", "page_size": 10},
+        ])
+
+    def test_parse_jpaas_context(self):
+        page = """
+        <script id="x" url="/api-gateway/jpaas-publish-server/front/page/build/unit"
+          queryData="{'parseType':'bulidstatic','webId':'w1','pageId':'p1','tagId':'内容区域'}"></script>
+        """
+        ctx = dept_sites.parse_jpaas_context(page, "https://x.gov.cn/col/")
+        self.assertEqual(ctx["api"], "https://x.gov.cn/api-gateway/jpaas-publish-server/front/page/build/unit")
+        self.assertEqual(ctx["qd"]["pageId"], "p1")
+        self.assertEqual(ctx["qd"]["tagId"], "内容区域")
+        self.assertEqual(ctx["referer"], "https://x.gov.cn/col/")
+
+    def test_parse_jpaas_context_missing(self):
+        with self.assertRaises(ValueError):
+            dept_sites.parse_jpaas_context("<html></html>", "https://x.gov.cn/")
+
 
 class PaginationTest(unittest.TestCase):
     def test_query_param(self):

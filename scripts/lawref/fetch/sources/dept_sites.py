@@ -15,6 +15,8 @@
 """
 from __future__ import annotations
 
+import ast
+import html as html_module
 import json
 import re
 from dataclasses import dataclass, field
@@ -90,9 +92,31 @@ def _abs_url(base: str, href: str) -> str:
     return urljoin(base, href)
 
 
-def _row_text(anchor) -> str:
-    row = anchor.find_parent(["li", "tr", "dd", "dt", "div", "p", "td"])
-    return row.get_text(" ", strip=True) if row else ""
+def _date_context(anchor, row=None) -> str:
+    """标题所在行没有日期时，日期常是相邻的兄弟节点（如 <li>标题</li><li>2024-01-01</li>）。
+
+    只在紧邻的几个元素兄弟里找，避免爬到整个 <ul> 后取到别的条目的日期。
+    """
+    if row is None:
+        row = anchor.find_parent(["li", "tr", "dd", "dt", "div", "p", "td"])
+    if row is None:
+        return anchor.get_text(" ", strip=True)
+    own = row.get_text(" ", strip=True)
+    if normalize_date(own):
+        return own
+    parts = [own]
+    for direction in ("next", "previous"):
+        sib = getattr(row, f"find_{direction}_sibling")()
+        steps = 0
+        while sib is not None and steps < 3:
+            if getattr(sib, "name", None):
+                text = sib.get_text(" ", strip=True)
+                parts.append(text)
+                if normalize_date(text):
+                    return " ".join(parts)
+            sib = getattr(sib, f"find_{direction}_sibling")()
+            steps += 1
+    return " ".join(parts)
 
 
 def extract_items(html: str, base_url: str, dept: dict) -> list[LawItem]:
@@ -137,16 +161,16 @@ def extract_items(html: str, base_url: str, dept: dict) -> list[LawItem]:
                 date_node = row.select_one(date_sel)
                 date_text = date_node.get_text(" ", strip=True) if date_node else row.get_text(" ", strip=True)
             else:
-                date_text = row.get_text(" ", strip=True)
+                date_text = _date_context(anchor, row)
             add(title, anchor["href"], date_text)
         return items
 
-    # 通用启发式：每个带文字的 <a>，日期在其所在行里
+    # 通用启发式：每个带文字的 <a>，日期在其所在行或相邻兄弟里
     for anchor in soup.find_all("a", href=True):
         title = anchor.get_text(" ", strip=True)
         if len(title) < 6:
             continue
-        add(title, anchor["href"], _row_text(anchor))
+        add(title, anchor["href"], _date_context(anchor))
     return items
 
 
@@ -198,6 +222,70 @@ def _headers(url: str) -> dict:
     return headers
 
 
+def normalize_sources(dept: dict) -> list[dict]:
+    """list_urls 支持字符串（普通 HTML 列表页）或对象（如 jpaas 接口）。"""
+    sources: list[dict] = []
+    for item in dept.get("list_urls") or []:
+        if isinstance(item, str):
+            sources.append({"url": item, "type": "html"})
+        elif isinstance(item, dict) and item.get("url"):
+            sources.append({"type": "html", **item})
+    return sources
+
+
+# jpaas（拓尔思/开普云系）政府站：列表页内嵌 queryData，请求 build/unit 返回 data.html
+_JPAAS_API_RE = re.compile(r'url="([^"]*build/unit[^"]*)"')
+_JPAAS_QD_RE = re.compile(r'queryData="([^"]*)"')
+
+
+def parse_jpaas_context(page_html: str, column_url: str) -> dict:
+    """从栏目静态页里解析 build/unit 接口地址和 queryData（webId/pageId/tplSetId 等）。"""
+    api_m = _JPAAS_API_RE.search(page_html)
+    qd_m = _JPAAS_QD_RE.search(page_html)
+    if not api_m or not qd_m:
+        raise ValueError("页面中未找到 jpaas build/unit 接口或 queryData")
+    query_data = ast.literal_eval(html_module.unescape(qd_m.group(1)))
+    return {
+        "api": urljoin(column_url, api_m.group(1)),
+        "qd": query_data,
+        "referer": column_url,
+    }
+
+
+async def jpaas_context(column_url: str) -> dict:
+    page_html = await _fetch_list(column_url)
+    return parse_jpaas_context(page_html, column_url)
+
+
+async def jpaas_page(ctx: dict, page: int, page_size: int = 20) -> str:
+    params = dict(ctx["qd"])
+    params["paramJson"] = json.dumps(
+        {"pageNo": page, "pageSize": page_size}, ensure_ascii=False
+    )
+    payload = await net.get_json(
+        "GET", ctx["api"], params=params,
+        headers={"User-Agent": USER_AGENT, "Referer": ctx["referer"],
+                 "X-Requested-With": "XMLHttpRequest"},
+    )
+    data = payload.get("data")
+    if isinstance(data, dict):
+        return data.get("html") or ""
+    return ""
+
+
+async def fetch_source_page(src: dict, dept: dict, page: int, ctx: dict | None = None):
+    """抓一个来源的第 page 页，返回 (用于相对链接的 base_url, HTML, 可复用的接口上下文)。"""
+    url = src["url"]
+    if src.get("type") == "jpaas":
+        if ctx is None:
+            ctx = await jpaas_context(url)
+        html = await jpaas_page(ctx, page, int(src.get("page_size", 20) or 20))
+        return url, html, ctx
+    page_url_value = page_url(url, dept, page)
+    html = await _fetch_list(page_url_value)
+    return page_url_value, html, None
+
+
 class DeptSiteProvider(Provider):
     """详情页下载：HTML 原文交给 parse_file；题注缺失时用列表页公布日期兜底。"""
 
@@ -234,27 +322,31 @@ async def _fetch_list(url: str) -> str:
 async def probe_department(dept: dict, max_pages: int = 1) -> list[ProbeResult]:
     """只抓列表页，返回每个来源的候选数和样例，不下载正文。"""
     name = dept["name"]
-    sources = list(dept.get("list_urls") or [])
+    sources = normalize_sources(dept)
     if not sources and dept.get("home"):
         try:
             home_html = await _fetch_list(dept["home"])
-            sources = discover_list_urls(home_html, dept["home"])
+            discovered = discover_list_urls(home_html, dept["home"])
+            sources = [{"url": u, "type": "html"} for u in discovered]
         except Exception as e:  # 首页都打不开
             return [ProbeResult(name, dept.get("home", ""), False, error=f"首页抓取失败：{e}")]
     if not sources:
         return [ProbeResult(name, "", False, error="未配置列表页，首页也未发现规章栏目")]
 
     results: list[ProbeResult] = []
-    for url in sources:
+    for src in sources:
+        ctx = None
         for page in range(1, max_pages + 1):
-            page_url_value = page_url(url, dept, page)
             try:
-                html = await _fetch_list(page_url_value)
+                page_url_value, html, ctx = await fetch_source_page(src, dept, page, ctx)
             except net.HTTPError as e:
-                results.append(ProbeResult(name, page_url_value, False, error=f"HTTP {e.status}"))
+                results.append(ProbeResult(name, src["url"], False, error=f"HTTP {e.status}"))
                 break
             except net.NetworkError as e:
-                results.append(ProbeResult(name, page_url_value, False, error=str(e) or repr(e)))
+                results.append(ProbeResult(name, src["url"], False, error=str(e) or repr(e)))
+                break
+            except Exception as e:  # 接口解析失败等
+                results.append(ProbeResult(name, src["url"], False, error=f"{type(e).__name__}: {e}"))
                 break
             items = extract_items(html, page_url_value, dept)
             results.append(ProbeResult(
@@ -272,11 +364,12 @@ async def iter_department(dept: dict, known: dict, limit: int, max_pages: int,
     from lawref.fetch.pipeline import is_known
 
     name = dept["name"]
-    sources = list(dept.get("list_urls") or [])
+    sources = normalize_sources(dept)
     if not sources and dept.get("home"):
         try:
             home_html = await _fetch_list(dept["home"])
-            sources = discover_list_urls(home_html, dept["home"])
+            discovered = discover_list_urls(home_html, dept["home"])
+            sources = [{"url": u, "type": "html"} for u in discovered]
         except Exception as e:
             result.failures.append((f"{name} 首页", f"抓取失败：{e}"))
             return
@@ -285,22 +378,25 @@ async def iter_department(dept: dict, known: dict, limit: int, max_pages: int,
         return
 
     produced = 0
-    for source in sources:
+    for src in sources:
+        ctx = None
         for page in range(1, max_pages + 1):
-            url = page_url(source, dept, page)
             try:
-                html = await _fetch_list(url)
+                url, html, ctx = await fetch_source_page(src, dept, page, ctx)
             except net.HTTPError as e:
                 if e.status == 404 and page > 1:
-                    return
+                    break
                 result.failures.append((f"{name} 列表第{page}页", f"HTTP {e.status}"))
-                return
+                break
             except net.NetworkError as e:
                 result.failures.append((f"{name} 列表第{page}页", str(e) or repr(e)))
-                return
+                break
+            except Exception as e:  # 接口解析失败等
+                result.failures.append((f"{name} 列表第{page}页", f"{type(e).__name__}: {e}"))
+                break
             items = extract_items(html, url, dept)
             if not items:
-                return
+                break
             for item in items:
                 if is_known(item, known):
                     continue

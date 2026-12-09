@@ -52,7 +52,7 @@
     {"name": "商务部", "folder": "商务部", "home": "https://www.mofcom.gov.cn/", "list_urls": []},
     {"name": "审计署", "folder": "审计署", "home": "https://www.audit.gov.cn/", "list_urls": []},
     {"name": "生态环境部", "folder": "生态环境部", "home": "https://www.mee.gov.cn/", "list_urls": []},
-    {"name": "市场监督管理总局", "folder": "市场监督管理总局", "aliases": ["市场监管总局", "市场监管"], "home": "https://www.samr.gov.cn/", "list_urls": ["https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/fgs/"]},
+    {"name": "市场监督管理总局", "folder": "市场监督管理总局", "aliases": ["市场监管总局", "市场监管"], "home": "https://www.samr.gov.cn/", "list_urls": [{"url": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/fgs/", "type": "jpaas", "page_size": 20}]},
     {"name": "水利部", "folder": "水利部", "home": "https://www.mwr.gov.cn/", "list_urls": []},
     {"name": "司法部", "folder": "司法部", "home": "https://www.moj.gov.cn/", "list_urls": []},
     {"name": "退役军人事务部", "folder": "退役军人事务部", "home": "https://www.mva.gov.cn/", "list_urls": []},
