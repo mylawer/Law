@@ -1,5 +1,6 @@
 """从法规正文、名称里读出数据库要的信息：施行日期、废止和修改了哪些法规、实施的是哪部法律。都是纯函数。"""
 import re
+from difflib import SequenceMatcher
 from pathlib import Path
 
 from lawref.dates import SPACED_DATE_RE, iso_of
@@ -99,6 +100,40 @@ def effective_date(content: str, publish: str | None) -> str | None:
     if publish and (not found or found < publish):
         return publish
     return found
+
+
+# ---------- 改名型修正（同令号、异名、高重合） ----------
+
+# 题注里的原始公布令号：机关名 + 令第N号，如「环境保护部令第5号」「国务院令第772号」
+_ORDER_NUMBER = re.compile(r"[一-龥]{2,20}?令第?[0-9一二三四五六七八九十百千]+号")
+
+# 同一令号下名称不同，正文重合度达到这个阈值才视为同一部法的改名修正
+RENAME_AMEND_SIMILARITY = 0.80
+
+
+def extract_order_numbers(content: str) -> list[str]:
+    """取题注（INFO 区）里的公布令号，去掉空白；正文里引用的别的令号不算。"""
+    head, _, _ = content.partition(INFO_END)
+    return list(dict.fromkeys(re.sub(r"\s+", "", m.group(0))
+                              for m in _ORDER_NUMBER.finditer(head)))
+
+
+def normalized_body(content: str) -> str:
+    """去掉 INFO 头和所有空白，只留正文，用于比对两版条文重合度。"""
+    _, _, body = content.partition(INFO_END)
+    return re.sub(r"\s+", "", body or content)
+
+
+def body_similarity(a: str, b: str) -> float:
+    """两版正文的字符级相似度（0~1）。"""
+    return SequenceMatcher(None, normalized_body(a), normalized_body(b)).ratio()
+
+
+def is_renamed_amendment(*, same_order_number: bool, different_name: bool,
+                         similarity: float) -> bool:
+    """同机关同令号、名称不同、条文高度重合：改名型修正，应按同一部法的版本链处理。"""
+    return (same_order_number and different_name
+            and similarity >= RENAME_AMEND_SIMILARITY)
 
 
 def extract_abolished_law_names(content: str) -> list[str]:
