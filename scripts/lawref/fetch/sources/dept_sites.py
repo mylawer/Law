@@ -48,6 +48,26 @@ USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 # 列表里常见的日期写法：2024-01-01、2024/1/1、2024.01.01、2024年1月1日
 _DATE_RE = re.compile(r"(?:19|20)\d{2}\s*[-/\.年]\s*\d{1,2}\s*[-/\.月]\s*\d{1,2}\s*日?")
 _TITLE_DATE_RE = re.compile(r"\s*[（(]?\s*(?:19|20)\d{2}\s*[-/\.年]\s*\d{1,2}\s*[-/\.月]\s*\d{1,2}\s*日?\s*[）)]?\s*$")
+# 无年份的短日期：[09-24]、09/24、9月24日。前后不能紧贴数字或汉字，
+# 避免把“第1-2条”“1-2项”之类误判成日期。
+_SHORT_DATE_RE = re.compile(
+    r"(?<![\d\u4e00-\u9fa5])(\d{1,2})\s*[-/\.月]\s*(\d{1,2})\s*日?(?![\d\u4e00-\u9fa5])"
+)
+# 列表里常见的导航/栏目标题（精确匹配，去掉首尾箭头、间隔号后比较）
+_NAV_TITLES = {
+    "政府信息公开目录", "政府信息公开", "法律法规标准", "法律法规", "政策法规",
+    "法规规章", "规章库", "规范性文件", "行政规范性文件", "通知公告", "信息公开目录",
+    "政策解读", "更多", "首页", "返回首页", "网站地图", "当前位置", "专题专栏",
+    "办事服务", "互动交流", "法规文件", "政策文件", "法规", "规章",
+    # 相关链接/面包屑里的机构名，不会是规章标题
+    "国家标准化管理委员会",
+}
+# 解读、答记者问、征求意见稿等不是规章正文的文章类型
+_TITLE_NOISE_RE = re.compile(
+    r"解读|答记者问|负责人就|一图读懂|图解|新闻发布会|在线访谈|"
+    r"征求意见|意见征集|草案|送审稿"
+)
+_TITLE_STRIP_RE = re.compile(r"^[\s»>·•\-—_:：]+|[\s»>·•\-—_:：]+$")
 # 首页自动发现栏目时，锚文本命中的关键词
 _COLUMN_RE = re.compile(r"政策法规|法律法规|法规规章|规章库|规章|法规文件|政策文件|规范性文件|法规")
 # 栏目链接路径里的提示词，用于给候选排序
@@ -57,29 +77,54 @@ _PATH_HINT_RE = re.compile(r"fgs|zcfg|fgwj|fg|law|regul|policy|zhengce|flfg", re
 def load_config(path: Path | str | None = None) -> dict:
     data = json.loads(Path(path or CONFIG_PATH).read_text(encoding="utf-8"))
     defaults = data.get("defaults", {})
+    default_exclude = defaults.get("title_exclude")
     departments = []
     for dept in data.get("departments", []):
         merged = {**defaults, **dept}
         merged["list_urls"] = list(dept.get("list_urls") or [])
+        # 部门自定义排除与全局排除取并集，避免自定义时覆盖默认过滤。
+        dept_exclude = dept.get("title_exclude")
+        if default_exclude and dept_exclude:
+            merged["title_exclude"] = f"(?:{default_exclude})|(?:{dept_exclude})"
         departments.append(merged)
     return {"defaults": defaults, "departments": departments}
 
 
-def normalize_date(text: str | None) -> str | None:
-    """从一段文本里抽出第一个合法日期，返回 YYYY-MM-DD。"""
+def normalize_date(text: str | None, today: date | None = None) -> str | None:
+    """从一段文本里抽出第一个合法日期，返回 YYYY-MM-DD。
+
+    支持完整年份日期；若只有 ``MM-DD``（如审计署列表的 ``[09-24]``），按当前年
+    推断，若推断结果比今天晚 7 天以上则视为去年的日期。
+    """
     if not text:
         return None
     m = _DATE_RE.search(text)
-    if not m:
-        return None
-    nums = re.findall(r"\d+", m.group())
-    if len(nums) != 3:
-        return None
-    y, mo, d = (int(x) for x in nums)
-    try:
-        return date(y, mo, d).isoformat()
-    except ValueError:
-        return None
+    if m:
+        nums = re.findall(r"\d+", m.group())
+        if len(nums) == 3:
+            y, mo, d = (int(x) for x in nums)
+            try:
+                return date(y, mo, d).isoformat()
+            except ValueError:
+                pass
+    m = _SHORT_DATE_RE.search(text)
+    if m:
+        mo, d = int(m.group(1)), int(m.group(2))
+        if not (1 <= mo <= 12 and 1 <= d <= 31):
+            return None
+        today = today or date.today()
+        try:
+            candidate = date(today.year, mo, d)
+        except ValueError:
+            return None
+        # 允许 2 天的时区/预发布误差；明显在未来的短日期视为去年。
+        if (candidate - today).days > 2:
+            try:
+                candidate = date(today.year - 1, mo, d)
+            except ValueError:
+                return None
+        return candidate.isoformat()
+    return None
 
 
 def clean_title(text: str) -> str:
@@ -135,7 +180,10 @@ def extract_items(html: str, base_url: str, dept: dict) -> list[LawItem]:
 
     def add(title: str, href: str, date_text: str) -> None:
         title = clean_title(title)
-        if len(title) < 6 or not include.search(title) or exclude.search(title):
+        bare = _TITLE_STRIP_RE.sub("", title)
+        if (len(title) < 6 or bare in _NAV_TITLES
+                or _TITLE_NOISE_RE.search(title)
+                or not include.search(title) or exclude.search(title)):
             return
         url = _abs_url(base_url, href)
         if url.startswith(("javascript:", "mailto:", "#")) or url in seen:

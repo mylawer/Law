@@ -1,4 +1,5 @@
 import unittest
+from datetime import date
 
 from lawref.fetch.sources import dept_sites
 from lawref.paths import ROOT
@@ -23,6 +24,29 @@ class DateTest(unittest.TestCase):
     def test_invalid(self):
         self.assertIsNone(dept_sites.normalize_date("没有日期"))
         self.assertIsNone(dept_sites.normalize_date("2024-13-40"))
+
+    def test_short_yearless_date(self):
+        # 审计署列表的 [09-24]：按当前年推断
+        self.assertEqual(
+            dept_sites.normalize_date("[09-24]", today=date(2026, 12, 9)),
+            "2026-09-24",
+        )
+        # 推断出的日期明显在未来（超过 2 天误差），回退到上一年
+        self.assertEqual(
+            dept_sites.normalize_date("12-20", today=date(2026, 1, 5)),
+            "2025-12-20",
+        )
+        self.assertEqual(
+            dept_sites.normalize_date("12-16", today=date(2026, 12, 9)),
+            "2025-12-16",
+        )
+        # 1–2 天内的未来日期视为时区/预发布误差，保留当年
+        self.assertEqual(
+            dept_sites.normalize_date("12-10", today=date(2026, 12, 9)),
+            "2026-12-10",
+        )
+        # 紧贴汉字/数字的“1-2”不是日期（如“第1-2条”）
+        self.assertIsNone(dept_sites.normalize_date("第1-2条", today=date(2026, 12, 9)))
 
 
 class ExtractTest(unittest.TestCase):
@@ -62,6 +86,31 @@ class ExtractTest(unittest.TestCase):
         """
         items = dept_sites.extract_items(html, "https://example.gov.cn/", DEPT)
         self.assertEqual(len(items), 1)
+
+    def test_nav_and_interpretation_noise(self):
+        html = """
+        <ul>
+          <li><a href="/nav1.html">政府信息公开目录</a></li>
+          <li><a href="/nav2.html">» 规范性文件</a></li>
+          <li><a href="/read.html">《某专项管理办法》解读</a></li>
+          <li><a href="/qa.html">负责人就《某实施细则》答记者问</a></li>
+          <li><a href="/real.html">某专项管理办法</a><span>2026-01-02</span></li>
+        </ul>
+        """
+        items = dept_sites.extract_items(html, "https://example.gov.cn/list/", DEPT)
+        self.assertEqual([i.title for i in items], ["某专项管理办法"])
+
+    def test_short_date_in_sibling_dd(self):
+        # 审计署：标题 <dd> 与日期 <dd>[09-24]</dd> 相邻
+        html = """
+        <dl>
+          <dd><a href="/a.html">中华人民共和国审计法实施条例</a></dd>
+          <dd>[09-24]</dd>
+        </dl>
+        """
+        items = dept_sites.extract_items(html, "https://example.gov.cn/", DEPT)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].publication_date, "2026-09-24")
 
     def test_date_in_adjacent_sibling(self):
         # 市场监管总局 jpaas 列表：标题和日期是相邻的两个 <li>
@@ -151,6 +200,17 @@ class ConfigTest(unittest.TestCase):
         cfg = dept_sites.load_config()
         picked = dept_sites.select_departments(cfg, ["市场监管"])
         self.assertEqual([d["name"] for d in picked], ["市场监督管理总局"])
+
+    def test_dept_exclude_merges_with_default(self):
+        cfg = dept_sites.load_config()
+        by_name = {d["name"]: d for d in cfg["departments"]}
+        moa = by_name["农业农村部"]
+        # 部门自定义排除（公告号）与全局默认排除（通知/批复等）同时生效
+        self.assertIn("公告", moa["title_exclude"])
+        self.assertIn("通知", moa["title_exclude"])
+        nhc = by_name["国家卫生健康委员会"]
+        self.assertIn("国家标准", nhc["title_exclude"])
+        self.assertIn("解读", nhc["title_exclude"])
 
 
 if __name__ == "__main__":
