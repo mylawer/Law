@@ -44,6 +44,23 @@ def convert_to_docx(path: Path) -> Path:
     return docx
 
 
+def _is_ole(path: Path) -> bool:
+    """是不是老式 .doc（OLE 复合文档）——有些站点把 .doc 直接存成 .docx。"""
+    try:
+        with open(path, "rb") as f:
+            return f.read(8) == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+    except OSError:
+        return False
+
+
+def _ole_as_docx(path: Path) -> Path:
+    """扩展名是 .docx、内容其实是 .doc 的文件，改个 .doc 的名字交给 LibreOffice 转正。"""
+    stub = path.with_name(path.stem + ".ole.doc")
+    if not stub.exists():
+        stub.write_bytes(path.read_bytes())
+    return convert_to_docx(stub)
+
+
 def _sanitize_docx(path: Path) -> None:
     """修掉结构性损坏的 docx（WPS 导出常见）：[Content_Types].xml 与 *.rels 里声明了
     包内并不存在的部件，python-docx 打开时直接 KeyError。把这些声明删掉再解析。
@@ -108,6 +125,8 @@ def parse_file(path: Path, title: str | None = None) -> ParsedDocument:
         return parse_html(path, title)
     if path.suffix == ".doc":
         path = convert_to_docx(path)
+    elif path.suffix == ".docx" and _is_ole(path):
+        path = _ole_as_docx(path)
     _sanitize_docx(path)
     try:
         document = Document(str(path))
