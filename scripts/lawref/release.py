@@ -20,7 +20,7 @@ from pathlib import Path
 from lawref.db import Database
 from lawref.paths import DLC_DIR, RELEASE_DIR, ROOT
 from lawref.regions import REGION_CODE_MAP, dlc_name
-from lawref.repo import dlc_packs
+from lawref.repo import dlc_packs, walk
 
 RELEASE_BRANCH = "release"
 # channel → 在 release 分支上的目录
@@ -105,7 +105,7 @@ def _excluded(name: str) -> bool:
 
 def pack_entries(pack: Path) -> Iterable[Path]:
     """数据包里的目录和文件，相对 pack，目录在其内容之前。"""
-    for folder, dirnames, filenames in pack.walk():
+    for folder, dirnames, filenames in walk(pack):
         dirnames[:] = sorted(d for d in dirnames if not _excluded(d))
         rel = folder.relative_to(pack)
         if rel != Path("."):
