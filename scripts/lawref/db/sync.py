@@ -1,5 +1,6 @@
 """`laws db update`：让数据库与法规文件保持一致，每一步一个函数，update 在一个事务里依次执行。"""
 import itertools
+import re
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 from pathlib import Path
@@ -22,7 +23,7 @@ from lawref.db.analysis import (
 )
 from lawref.db.models import FOREVER, UNKNOWN_EXPIRY, Category, Law, LawFlag, Relationship
 from lawref.db.store import Database
-from lawref.document import split_filename, split_stem
+from lawref.document import INFO_END, split_filename, split_stem
 
 # 部门规章目录的顺序：国家规章库的部门列表（国务院机构序列），目录名按仓库里的写法
 DEPARTMENT_ORDER = [
@@ -205,12 +206,24 @@ def update_flags(db: Database) -> int:
     return changed
 
 
+_HEADER_DATE = re.compile(r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日")
+
+
+def _header_date(text: str) -> str | None:
+    """题注里的第一个日期：通过、批准或公布。只作版本排序用。"""
+    match = _HEADER_DATE.search(text.partition(INFO_END)[0])
+    return f"{match.group(1)}-{int(match.group(2)):02d}-{int(match.group(3)):02d}" if match else None
+
+
 def update_versions(db: Database) -> int:
     """所有法规写入生效日期；同名多个版本时，上一版本在下一版本生效时失效。"""
     categories = {c.id: c for c in Category.select()}
     changed = set()
     groups = defaultdict(list)
     contents: dict[str, str] = {}
+    # 同一部法的版本排序键：公布日 > 施行日 > 题注里第一个日期（通过/批准）。
+    # 后两者只用于排序，不写进 publish，页面上不会出现假的公布日期。
+    order: dict = {}
     all_laws = list(Law.select())
     for law in all_laws:
         groups[law.name].append(law)
@@ -224,6 +237,7 @@ def update_versions(db: Database) -> int:
             if valid_from and (law.valid_from is None or stale):
                 law.valid_from = valid_from
                 changed.add(law)
+            order[law.id] = law.publish or law.valid_from or _header_date(text)
 
     for name, laws in groups.items():
         for law in laws:
@@ -239,9 +253,9 @@ def update_versions(db: Database) -> int:
             # 设区的市有「只有通过/批准、没有公布日」的版本，publish 为空。它仍有施行日，
             # 按施行日参与排序；连施行日也没有的那一版无从定位，整组不排。
             print(f"Warning: laws with multiple versions but some has no publish date: {name}")
-            if any(not (law.publish or law.valid_from) for law in laws):
+            if any(order.get(law.id) is None for law in laws):
                 continue
-        laws.sort(key=lambda x: (x.publish or x.valid_from, x.publish or ""))
+        laws.sort(key=lambda x: (order[x.id], x.publish or ""))
         for previous, law in itertools.pairwise(laws):
             Relationship.relate(law, previous, Relationship.SUPERSEDES, law.valid_from)
             # 旧版有效到新版施行日的前一天；新版尚未施行也照此处理（公布到施行之间旧法仍有效）
