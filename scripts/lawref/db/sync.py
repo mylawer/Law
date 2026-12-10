@@ -236,9 +236,12 @@ def update_versions(db: Database) -> int:
             print(f"Warning: laws with multiple versions but different levels: {name}")
             continue
         if any(law.publish is None for law in laws):
+            # 设区的市有「只有通过/批准、没有公布日」的版本，publish 为空。它仍有施行日，
+            # 按施行日参与排序；连施行日也没有的那一版无从定位，整组不排。
             print(f"Warning: laws with multiple versions but some has no publish date: {name}")
-            continue
-        laws.sort(key=lambda x: x.publish)
+            if any(not (law.publish or law.valid_from) for law in laws):
+                continue
+        laws.sort(key=lambda x: (x.publish or x.valid_from, x.publish or ""))
         for previous, law in itertools.pairwise(laws):
             Relationship.relate(law, previous, Relationship.SUPERSEDES, law.valid_from)
             # 旧版有效到新版施行日的前一天；新版尚未施行也照此处理（公布到施行之间旧法仍有效）
