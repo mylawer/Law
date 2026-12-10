@@ -3,6 +3,7 @@
 本体和每个 DLC（DLC/<名称>/）各是一个数据包。数据包根目录下的 .lawignore 列出不属于它的路径：
 以 ^ 开头的是正则，匹配路径里的任意一段；其余是顶层目录名。本体的 .lawignore 排除了 scripts 和 DLC。
 """
+import os
 import re
 from pathlib import Path
 
@@ -37,11 +38,17 @@ def _hidden(name: str, patterns: list[re.Pattern]) -> bool:
     return name.startswith(".") or any(p.match(name) for p in patterns)
 
 
+def walk(pack: Path):
+    """Path.walk()（Python 3.12 起才有）的等价实现，兼容 3.11 的服务器。"""
+    for dirpath, dirnames, filenames in os.walk(pack):
+        yield Path(dirpath), dirnames, filenames
+
+
 def pack_files(pack: Path) -> list[Path]:
     """一个数据包里的法规文件，按路径排序。"""
     names, patterns = _ignore_rules(pack)
     files = []
-    for folder, dirnames, filenames in pack.walk():
+    for folder, dirnames, filenames in walk(pack):
         dirnames[:] = [d for d in dirnames
                        if not _hidden(d, patterns) and not (folder == pack and d in names)]
         files += [folder / f for f in filenames
