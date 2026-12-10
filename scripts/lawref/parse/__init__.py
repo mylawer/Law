@@ -3,8 +3,12 @@
 各格式的 parser 返回 ParsedDocument（标题、题注、正文各行），content.build 整理成仓库的格式，
 content.render 拼成文件内容。
 """
+import os
+import posixpath
+import re
 import subprocess
 import threading
+import zipfile
 from pathlib import Path
 
 from docx import Document
@@ -40,6 +44,62 @@ def convert_to_docx(path: Path) -> Path:
     return docx
 
 
+def _sanitize_docx(path: Path) -> None:
+    """修掉结构性损坏的 docx（WPS 导出常见）：[Content_Types].xml 与 *.rels 里声明了
+    包内并不存在的部件，python-docx 打开时直接 KeyError。把这些声明删掉再解析。
+
+    只在确有声明指向不存在的部件时才重写文件，正常文件一个字节都不动。
+    """
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = set(z.namelist())
+
+            def fix_content_types(xml: str) -> str:
+                def keep(match: re.Match) -> str:
+                    part = re.search(r'PartName="([^"]+)"', match.group(0))
+                    return match.group(0) if part and part.group(1).lstrip("/") in names else ""
+                return re.sub(r"<Override\b[^>]*/>", keep, xml)
+
+            def fix_rels(name: str, xml: str) -> str:
+                folder = posixpath.dirname(name)
+                base = posixpath.dirname(folder) if posixpath.basename(folder) == "_rels" else ""
+
+                def keep(match: re.Match) -> str:
+                    tag = match.group(0)
+                    if 'TargetMode="External"' in tag:
+                        return tag
+                    target = re.search(r'Target="([^"]+)"', tag)
+                    if not target:
+                        return tag
+                    value = target.group(1)
+                    if not value.startswith("/"):
+                        value = posixpath.normpath(posixpath.join(base, value))
+                    return tag if value.lstrip("/") in names else ""
+                return re.sub(r"<Relationship\b[^>]*/>", keep, xml)
+
+            changed = False
+            rebuilt: list[tuple[str, bytes]] = []
+            for name in z.namelist():
+                data = z.read(name)
+                if name == "[Content_Types].xml" or name.endswith(".rels"):
+                    text = data.decode("utf-8")
+                    new = fix_content_types(text) if name == "[Content_Types].xml" else fix_rels(name, text)
+                    changed = changed or new != text
+                    rebuilt.append((name, new.encode("utf-8")))
+                else:
+                    rebuilt.append((name, data))
+            if not changed:
+                return
+            tmp = path.with_name(path.name + ".fixed")
+            with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as out:
+                for name, data in rebuilt:
+                    out.writestr(name, data)
+    except Exception:
+        # 修不好就按原样交给 python-docx，让调用方拿到本来的报错
+        return
+    os.replace(tmp, path)
+
+
 def parse_file(path: Path, title: str | None = None) -> ParsedDocument:
     """按扩展名选 parser。title 不传时 epub、网页取文件里的标题，Word 取文件名。"""
     if path.suffix == ".epub":
@@ -48,6 +108,7 @@ def parse_file(path: Path, title: str | None = None) -> ParsedDocument:
         return parse_html(path, title)
     if path.suffix == ".doc":
         path = convert_to_docx(path)
+    _sanitize_docx(path)
     try:
         document = Document(str(path))
     except Exception as e:
