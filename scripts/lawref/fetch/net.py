@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import contextvars
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -26,6 +27,17 @@ BACKOFF = 1          # 网络错误依次等 1、2、4、8 秒
 BLOCKED_BACKOFF = 5
 RETRY_STATUS = {429, 500, 502, 503, 504}
 BLOCKED_STATUS = {429}
+
+# 主动限速：同一站点两次请求之间至少间隔这么多秒，默认 0（关闭），用 LAWREF_MIN_INTERVAL 打开。
+# 防火墙按「每分钟请求数」判定，被动退避只能事后止血，主动限速才跑得完长批次。
+# 自适应：被限流时间隔翻倍（上限 LAWREF_MAX_INTERVAL），连续 20 次成功才回落一成。
+MIN_INTERVAL = float(os.environ.get("LAWREF_MIN_INTERVAL", "0") or 0)
+MAX_INTERVAL = float(os.environ.get("LAWREF_MAX_INTERVAL", "5") or 5)
+SUCCESS_STREAK = 20
+_interval: dict = {}
+_ok_streak: dict = {}
+_last_at: dict = {}
+_throttle_lock = asyncio.Lock()
 
 
 class BadResponse(aiohttp.ClientError):
@@ -46,6 +58,38 @@ def _pause(host: str, delay: float, reason: str) -> None:
     if until > _paused_until.get(host, 0):
         _paused_until[host] = until
         tqdm.tqdm.write(f"{host} {reason}，暂停 {delay:g} 秒", file=sys.stderr)
+
+
+async def _throttle(host: str) -> None:
+    """主动限速：同一站点两次请求之间至少间隔当前间隔。并发请求共用一把锁，排队放行。"""
+    if MIN_INTERVAL <= 0:
+        return
+    async with _throttle_lock:
+        gap = _interval.get(host, MIN_INTERVAL)
+        wait = _last_at.get(host, 0) + gap - time.monotonic()
+        if wait > 0:
+            await asyncio.sleep(wait)
+        _last_at[host] = time.monotonic()
+
+
+def _slow_down(host: str) -> None:
+    """被限流：间隔翻倍到 MAX_INTERVAL 封顶，成功计数清零。"""
+    if MIN_INTERVAL <= 0:
+        return
+    _ok_streak[host] = 0
+    _interval[host] = min(_interval.get(host, MIN_INTERVAL) * 2, MAX_INTERVAL)
+
+
+def _speed_up(host: str) -> None:
+    """连续 SUCCESS_STREAK 次成功才回落一成，避免在阈值附近来回抖。"""
+    if MIN_INTERVAL <= 0:
+        return
+    streak = _ok_streak.get(host, 0) + 1
+    if streak >= SUCCESS_STREAK:
+        _ok_streak[host] = 0
+        _interval[host] = max(_interval.get(host, MIN_INTERVAL) * 0.9, MIN_INTERVAL)
+    else:
+        _ok_streak[host] = streak
 
 
 # 网络出错时抛的异常，调用方统一捕获它
@@ -79,23 +123,28 @@ async def _request(method: str, url: str, handle, **kwargs) -> Any:
     for attempt in range(RETRIES + 1):
         last = attempt == RETRIES
         await _wait_if_paused(host)
+        await _throttle(host)
         try:
             async with session().request(method, url, **kwargs) as response:
                 if response.status in RETRY_STATUS and not last:
                     retry_after = response.headers.get("Retry-After", "")
                     if response.status in BLOCKED_STATUS:
+                        _slow_down(host)
                         delay = float(retry_after) if retry_after.isdigit() else BLOCKED_BACKOFF * 2 ** attempt
                         _pause(host, delay, f"返回 {response.status}")
                     else:
                         await asyncio.sleep(float(retry_after) if retry_after.isdigit() else BACKOFF * 2 ** attempt)
                     continue
                 response.raise_for_status()
-                return await handle(response)
+                result = await handle(response)
+                _speed_up(host)
+                return result
         except HTTPError:
             raise
         except BadResponse:
             if last:
                 raise
+            _slow_down(host)
             _pause(host, BLOCKED_BACKOFF * 2 ** attempt, "返回了验证页，可能被限流")
         except NetworkError:
             if last:
