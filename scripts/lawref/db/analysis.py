@@ -136,6 +136,27 @@ def is_renamed_amendment(*, same_order_number: bool, different_name: bool,
             and similarity >= RENAME_AMEND_SIMILARITY)
 
 
+# 明文废止、名称仅差「暂行/试行」等限定词：改名型替代
+# （如《事业单位登记管理暂行条例》→《事业单位登记管理条例》，换令号、全文重写）
+_RENAME_REPLACEMENT_QUALIFIER = re.compile(r"(?:暂行|试行)")
+
+
+def is_rename_replacement(old_name: str, new_name: str) -> bool:
+    """新法明文废止旧法，去掉「暂行/试行」限定词后核心名称相同：按同一部法的版本链处理。
+
+    与 is_renamed_amendment 的区别：后者是同令号、高重合的修正改名；这里是换令号、
+    全文重写、但旧法被明文废止且核心名称一致的改名替代。
+    """
+    def core(name: str) -> str:
+        s = re.sub(r"\s+", "", name or "")
+        s = _RENAME_REPLACEMENT_QUALIFIER.sub("", s)
+        # 去掉限定词后残留的空括号，如「某办法（试行）」→「某办法」
+        return re.sub(r"[（(][）)]", "", s)
+
+    old_core, new_core = core(old_name), core(new_name)
+    return bool(old_core) and old_core == new_core
+
+
 def extract_abolished_law_names(content: str) -> list[str]:
     # 匹配紧邻「（同时）废止」之前、由、和，分隔的连续《...》法律名
     # 避免匹配「修改或者废止」「修订、废止」等无具体法律名的情形

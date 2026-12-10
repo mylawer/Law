@@ -18,6 +18,7 @@ from lawref.db.analysis import (
     extract_decision_amended_names,
     extract_order_numbers,
     extract_valid_from,
+    is_rename_replacement,
     is_renamed_amendment,
 )
 
@@ -196,6 +197,15 @@ class RenameAmendmentTest(unittest.TestCase):
         self.assertFalse(is_renamed_amendment(
             same_order_number=True, different_name=True, similarity=0.5))
 
+    def test_rename_replacement_by_qualifier(self):
+        self.assertTrue(is_rename_replacement(
+            "事业单位登记管理暂行条例", "事业单位登记管理条例"))
+        self.assertTrue(is_rename_replacement(
+            "某办法（试行）", "某办法"))
+        # 核心名称不同（如旧国家安全法→反间谍法）不算改名替代
+        self.assertFalse(is_rename_replacement("国家安全法", "反间谍法"))
+        self.assertFalse(is_rename_replacement("事业单位登记管理暂行条例", "其他条例"))
+
 
 class UpdateTest(unittest.TestCase):
 
@@ -354,6 +364,36 @@ class UpdateTest(unittest.TestCase):
             (("乙规定", "2026-09-20"), ("甲规定", "2009-01-16"), "2026-09-20"),
         })
         self.assertEqual(self.relations(Relationship.ABOLISHES), set())
+
+    def test_express_repeal_rename_joins_version_chain(self):
+        # 换令号、全文重写、名称仅差「暂行」，新法末条明文废止旧法：
+        # 同时保留 abolishes 与 supersedes；旧版 valid_to 取施行前一天，ver/flags 成链。
+        old_header = ("2004年6月27日 中华人民共和国国务院令第411号公布",
+                      "2004年7月1日 施行")
+        new_header = ("2026年9月28日 国务院第98次常务会议通过",
+                      "2026年10月17日 中华人民共和国国务院令第849号公布",
+                      "2026年12月1日 施行")
+        self.write("行政法规/事业单位登记管理暂行条例(2004-06-27).md",
+                   law_text("事业单位登记管理暂行条例",
+                            ["第一条 旧条例内容。", "第二条 本条例自2004年7月1日起施行。"],
+                            old_header))
+        self.write("行政法规/事业单位登记管理条例(2026-10-17).md",
+                   law_text("事业单位登记管理条例",
+                            ["第一条 新条例内容。",
+                             "第三十四条 本条例自2026年12月1日起施行。《事业单位登记管理暂行条例》同时废止。"],
+                            new_header))
+        self.update()
+        old = self.law("事业单位登记管理暂行条例", "2004-06-27")
+        new = self.law("事业单位登记管理条例", "2026-10-17")
+        self.assertEqual(old.valid_to, "2026-11-30")
+        self.assertEqual(new.valid_from, "2026-12-01")
+        self.assertEqual((old.ver, new.ver), (2, 2))
+        self.assertTrue(old.flags & LawFlag.HISTORY)
+        self.assertTrue(new.flags & LawFlag.HISTORY)
+        edge = (("事业单位登记管理条例", "2026-10-17"),
+                ("事业单位登记管理暂行条例", "2004-06-27"), "2026-12-01")
+        self.assertEqual(self.relations(Relationship.SUPERSEDES), {edge})
+        self.assertEqual(self.relations(Relationship.ABOLISHES), {edge})
 
     def test_implements(self):
         self.write("法律/甲法(2001-01-01).md", law_text("甲法", ["第一条 本法自2001年1月1日起施行。"]))

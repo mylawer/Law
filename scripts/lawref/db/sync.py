@@ -17,6 +17,7 @@ from lawref.db.analysis import (
     extract_implemented_law_names,
     extract_order_numbers,
     get_law_level_by_folder,
+    is_rename_replacement,
     is_renamed_amendment,
 )
 from lawref.db.models import FOREVER, UNKNOWN_EXPIRY, Category, Law, LawFlag, Relationship
@@ -421,6 +422,20 @@ def invalidate_laws(db: Database) -> int:
                 earliest[last.id] = (valid_from, law, last)
     for valid_from, law, last in earliest.values():
         Relationship.relate(law, last, Relationship.ABOLISHES, valid_from)
+        # 换令号、全文重写但明文废止且核心名称一致（如「暂行条例」→「条例」）：
+        # 同时并入版本链，否则新旧名称不同，同名分组与令号改名规则都接不上。
+        if is_rename_replacement(last.name, law.name):
+            Relationship.relate(law, last, Relationship.SUPERSEDES, valid_from)
+            old_versions = sorted(Law.select().where(Law.name == last.name),
+                                  key=lambda x: x.publish or "")
+            total = len(old_versions) + 1
+            for version in [*old_versions, law]:
+                if (version.ver or 1) < total:
+                    version.ver = total
+                    version.save()
+            # 上面重新查询出的对象与扫描时的 last 可能不是同一实例；
+            # 同步外层 last，避免随后 valid_to 保存时用旧 ver 覆盖。
+            last.ver = total
         if not valid_from:
             continue
         # valid_to 是最后有效日：废止决定施行日的前一天；关系 date 仍记施行日
