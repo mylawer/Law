@@ -64,7 +64,7 @@ def sync_files(db: Database) -> dict[str, int]:
     categories = {c.id: c for c in Category.select()}
     laws = list(Law.select())
     count = {"laws": len(laws), "created": 0, "moved": 0, "updated": 0, "filenames": 0,
-             "renamed": 0, "missing": 0, "unindexed": 0}
+             "renamed": 0, "dateless": 0, "missing": 0, "unindexed": 0}
 
     claimed: dict[Path, Law] = {}
     missing: list[Law] = []
@@ -99,13 +99,26 @@ def sync_files(db: Database) -> dict[str, int]:
             continue
         rel = path.relative_to(db.lookup_path)
         name, publish = split_stem(path.stem)
-        if publish is None:
-            print(f"⚠️ 文件名没有日期，没有入库：{rel}")
-            count["unindexed"] += 1
-            continue
         folder = rel.parent
         category = Category.get_or_create_category(folder)
         level = get_law_level_by_folder(folder)
+        if publish is None:
+            # 设区的市地方性法规往往只有「通过/批准」，官网不给公布日，文件名就带不上日期。
+            # 这类仍按无日期入库，publish 留空，不拿通过日冒充公布日；同名再出现第二份时
+            # 无从区分版本，仍然不入库。
+            content = path.read_text(encoding="utf-8")
+            head = content.partition("<!-- INFO END -->")[0]
+            if not head.startswith("# ") or any(
+                    law.name == name and law.publish is None for law in claimed.values()):
+                print(f"⚠️ 文件名没有日期，没有入库：{rel}")
+                count["unindexed"] += 1
+                continue
+            claimed[path] = Law.create(name=name, publish=None, category_id=category.id,
+                                       level=level, filename=path.stem,
+                                       valid_from=effective_date(content, None))
+            count["dateless"] += 1
+            print(f"➕ 无公布日，按无日期入库：{rel}")
+            continue
 
         same = [law for law in missing if law.name == name and law.publish == publish]
         if len(same) == 1:
