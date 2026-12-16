@@ -3,7 +3,7 @@ import asyncio
 import itertools
 import re
 from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import tqdm
@@ -14,7 +14,7 @@ from lawref.fetch import net
 from lawref.fetch.models import LawItem, Page
 from lawref.fetch.sources import Provider
 from lawref.parse import ParseError, parse_file
-from lawref.parse.content import build, render
+from lawref.parse.content import build, caption_publish_date, render
 from lawref.paths import OUT_DIR
 from lawref.repo import is_manual_law, law_files
 from lawref.text import short_title
@@ -120,6 +120,17 @@ async def process_item(provider: Provider, item: LawItem, place: Place = default
     lines = build(doc.title, await provider.header_note(item, doc.note), doc.lines)
     if not lines:
         raise ProcessError(f"没有解析出正文：{path.name}")
+    # 部门官网直采（prefer_caption_publish）：公布日以正文题注的落款日为准
+    # （如「2026年10月30日…令第131号公布」→ 10-30），不用列表页的网站发布日
+    # （同一部令 10-30 公布、12-04 挂网）。文件名日期决定入库后的 publish，
+    # 必须在这里用落款日覆盖。修正本题注含多个日期（旧令公布+新令修正），
+    # 题注解析取第一个公布日会错位，故含「修正」时跳过。其他数据源的 gbrq
+    # 本身就是公布日，不动。
+    if getattr(provider, "prefer_caption_publish", False):
+        head = "\n".join(lines[:lines.index(INFO_END)]) if INFO_END in lines else "\n".join(lines[:5])
+        caption_date = caption_publish_date(head)
+        if caption_date and "修正" not in head and caption_date != item.publication_date:
+            item = replace(item, publication_date=caption_date)
     lines = with_effective_date(lines, item.in_effect_date, item.publication_date)
     return write_output(place(item), lines)
 

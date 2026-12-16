@@ -8,6 +8,11 @@ from lawref.fetch.models import LawItem
 class Provider(ABC):
     """数据源：下载原文，给出写进文件的标题和头部。列表的检索条件各数据源不同，见各自的方法。"""
 
+    # 列表页给出的是「网站发布日」而非令落款日的数据源，下载后要用正文题注的
+    # 落款日覆盖文件名日期（决定入库 publish）。部门官网直采为 True；国家法律
+    # 法规数据库/规章库的 gbrq 本身就是公布日，保持 False。
+    prefer_caption_publish = False
+
     def __init__(self, cache: DownloadCache | None = None) -> None:
         self.cache = cache or DownloadCache()
 

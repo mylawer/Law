@@ -410,6 +410,10 @@ async def fetch_source_page(src: dict, dept: dict, page: int, ctx: dict | None =
 class DeptSiteProvider(Provider):
     """详情页下载：HTML 原文交给 parse_file；题注缺失时用列表页公布日期兜底。"""
 
+    # 官网列表页日期是「挂网日」，常晚于令落款日（如 131 号令 10-30 公布、12-04 挂网）。
+    # 公布日一律取正文题注的落款日，不用列表页日期。
+    prefer_caption_publish = True
+
     def __init__(self, referer: str = "", cache: DownloadCache | None = None) -> None:
         super().__init__(cache)
         self.referer = referer
