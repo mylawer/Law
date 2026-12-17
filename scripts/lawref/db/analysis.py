@@ -269,7 +269,12 @@ def scan_decision(content: str) -> tuple[list[str], list[str]]:
             continue
         # 「二、废止5件行政法规」这样的条目是一段的标题
         heading_item = item and re.match(r"(?:予以)?(?:废止|宣布失效)[0-9一二三四五六七八九十百]*[件部]", item.group(1))
-        if heading_item or (not item and not line.startswith("|") and _section_title(line)):
+        # 省级「废N件、修改M件」打包决定：修改段的标题也要关闭废止段，
+        # 否则 active 一直为 True，会把后面的修改条目误当成废止名单。
+        # 见「二、修改16件地方性法规和1件决定」。
+        amend_heading = item and re.match(
+            r"修改[0-9一二三四五六七八九十百]+件(?:地方性法规|行政法规|规章|决定|决议)", item.group(1))
+        if heading_item or amend_heading or (not item and not line.startswith("|") and _section_title(line)):
             if m := re.fullmatch(r"附件\s*(\d*)[：:]?", line):
                 # 「附件2」单独一行：看总述里它是不是废止名单，否则等下一行的标题
                 active = m.group(1) in abolish_attachments
