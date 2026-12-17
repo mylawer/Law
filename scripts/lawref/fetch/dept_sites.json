@@ -43,7 +43,7 @@
     {"name": "国家宗教事务局", "folder": "国家宗教事务局", "home": "https://www.sara.gov.cn/", "list_urls": []},
     {"name": "国务院国有资产监督管理委员会", "folder": "国务院国有资产监督管理委员会", "home": "https://www.sasac.gov.cn/", "list_urls": []},
     {"name": "海关总署", "folder": "海关总署", "home": "https://www.customs.gov.cn/", "list_urls": []},
-    {"name": "交通运输部", "folder": "交通运输部", "home": "https://www.mot.gov.cn/", "list_urls": ["http://xxgk.mot.gov.cn/gz/"]},
+    {"name": "交通运输部", "folder": "交通运输部", "home": "https://www.mot.gov.cn/", "list_urls": ["http://xxgk.mot.gov.cn/gz/", "https://xxgk.mot.gov.cn/2020/zhengceapp/740/834/list_7234.html"]},
     {"name": "教育部", "folder": "教育部", "home": "https://www.moe.gov.cn/", "list_urls": ["http://www.moe.gov.cn/jyb_sjzl/sjzl_zcfg/zcfg_jybmgz/index.html"]},
     {"name": "科学技术部", "folder": "科学技术部", "home": "https://www.most.gov.cn/", "list_urls": ["https://www.most.gov.cn/xxgk/xinxifenlei/zc/gz/"], "title_exclude": "主动公开基本目录|政府公开目录"},
     {"name": "民政部", "folder": "民政部", "home": "https://www.mca.gov.cn/", "list_urls": []},
